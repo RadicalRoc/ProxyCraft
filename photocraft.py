@@ -1,193 +1,613 @@
-"""Proxyshop for PhotoCraft – Windows GUI and CLI."""
+"""Proxyshop for PhotoCraft 0.2. German desktop and command line."""
+
 import argparse
+import io
 import json
 import os
+import queue
 import re
 import subprocess
+import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote
-from urllib.request import Request, urlopen
+from tkinter import filedialog, messagebox, ttk
 
+from PIL import Image, ImageTk
+
+from photocraft_catalog import face, fetch, label, locate, resolve
+from photocraft_catalog import printing as lookup
 from photocraft_engine import CLI, ROOT, render, validate
 
 
-def lookup(code, number, language):
-    code, number, language = (s.strip().lower() for s in (code, number, language))
-    if not re.fullmatch(r"[a-z0-9]{2,8}", code) or not re.fullmatch(r"[\w★+-]{1,14}", number):
-        raise ValueError("Set und Sammlernummer prüfen.")
-    if language not in ("de", "en"):
-        raise ValueError("Sprache muss de oder en sein.")
-    url = f"https://api.scryfall.com/cards/{code}/{quote(number)}/{language}"
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "Proxyshop-PhotoCraft/0.1"})
-    with urlopen(request, timeout=20) as response:
-        card = json.load(response)
-    if (card["set"], card["collector_number"].lower(), card["lang"]) != (code, number, language):
-        raise ValueError("Scryfall hat eine andere Ausgabe zurückgegeben.")
-    validate(card)
-    return card
+def output_file(folder, card, dpi):
+    prefix = " ".join(str(card.get(k, "")) for k in ("set", "collector_number", "lang", "name"))
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", prefix.strip())[:112].strip(". ")
+    for i in range(1, 10000):
+        suffix = "" if i == 1 else f" ({i})"
+        path = Path(folder) / f"{stem} - {dpi}ppi{suffix}.png"
+        if not path.exists() and not path.with_suffix(".pcraft").exists():
+            return path
+    raise ValueError("Ausgabeordner prüfen.")
+
+
+class Studio:
+    def __init__(self, root, folder, template=None):
+        self.root = root
+        self.root.option_add("*tearOff", False)
+        self.pool = ThreadPoolExecutor(max_workers=2)
+        self.messages = queue.Queue()
+        self.pending = False
+        self.cards = []
+        self.generation = 0
+        self.art = None
+        self.template = template
+        self.folder = Path(folder)
+        self.templates = None
+        self.files = []
+        self.art_side = 0
+        self.query = ""
+        self.widgets = []
+        root.title("Proxyshop  /  PhotoCraft  0.2")
+        root.minsize(890, 660)
+        root.geometry("1000x706")
+        root.configure(bg="#101c29")
+        root.option_add("*Font", "{Segoe UI} 10")
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("TCombobox", padding=5, fieldbackground="white", foreground="#172634")
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", "white")],
+            foreground=[("readonly", "#172634")],
+        )
+        style.configure("TProgressbar", background="#168276", troughcolor="#dce4e4", borderwidth=0)
+        left = tk.Frame(root, bg="#f4f6f5", padx=24, pady=16)
+        left.pack(side="left", expand=True, fill="both")
+        right = tk.Frame(root, bg="#101c29", padx=18, pady=20, width=334)
+        right.pack(side="right", fill="y")
+        right.pack_propagate(False)
+
+        def row():
+            f = tk.Frame(left, bg=left["bg"])
+            f.pack(fill="x", pady=4)
+            return f
+
+        def caption(parent, text, size=10, color="#263948", bold=False, **kw):
+            return tk.Label(
+                parent,
+                bg=parent["bg"],
+                text=text,
+                fg=color,
+                anchor="w",
+                font=("Segoe UI", size, "bold" if bold else "normal"),
+                **kw,
+            )
+
+        def button(parent, title, func, accent=False):
+            b = tk.Button(
+                parent,
+                text=title,
+                command=func,
+                relief="flat",
+                bd=0,
+                padx=12,
+                pady=6,
+                font=("Segoe UI", 10, "bold"),
+                cursor="hand2",
+                bg="#126f66" if accent else "#dfe8e9",
+                fg="white" if accent else "#21374b",
+                activebackground="#b7d9d4",
+            )
+            self.widgets.append((b, "normal"))
+            return b
+
+        def combo(parent, values, width):
+            w = ttk.Combobox(parent, state="readonly", values=values, width=width)
+            if values:
+                w.current(0)
+            self.widgets.append((w, "readonly"))
+            return w
+
+        def field(parent, width):
+            w = tk.Entry(
+                parent,
+                width=width,
+                relief="solid",
+                bd=1,
+                highlightthickness=0,
+                font=("Segoe UI", 11),
+                fg="#101c29",
+            )
+            self.widgets.append((w, "normal"))
+            w.bind("<Return>", lambda _: self.find())
+            return w
+
+        head = row()
+        caption(head, "Proxyshop", 19, bold=True).pack(side="left")
+        caption(head, "   /   PhotoCraft   0.2", 12, "#57717a").pack(side="left", pady=(6, 0))
+        button(head, "JSON öffnen", self.open_json).pack(side="right")
+        caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
+        r = row()
+        self.name = field(r, 18)
+        self.name.pack(side="left", fill="x", expand=True, ipady=5)
+        self.lang = combo(r, ["en", "de"], 4)
+        self.lang.pack(side="left", padx=7)
+        button(r, "Erkennen", self.find, True).pack(side="right")
+        r = row()
+        button(r, "Bild erkennen …", self.browse).pack(side="left")
+        self.art_text = caption(r, "Automatisch aus der Ausgabe", 9, "#55707b")
+        self.art_text.pack(side="left", padx=9, fill="x", expand=True)
+        button(r, "Entfernen", self.clear_art).pack(side="right")
+        button(r, "Als Motiv …", lambda: self.browse(True)).pack(side="right", padx=4)
+        r = row()
+        caption(r, "Alternativ   Set").pack(side="left")
+        self.code = field(r, 6)
+        self.code.pack(side="left", padx=6, ipady=4)
+        caption(r, "Nr.").pack(side="left")
+        self.number = field(r, 8)
+        self.number.pack(side="left", padx=6, ipady=4)
+        button(r, "Druck laden", self.exact).pack(side="left")
+        button(r, "Kartentext …", self.edit).pack(side="right")
+        self.code.bind("<Return>", lambda _: self.exact())
+        self.number.bind("<Return>", lambda _: self.exact())
+        caption(row(), "02     Druck und Rahmen", 11, "#126f66", True).pack(side="left")
+        r = row()
+        self.options = combo(r, [], 34)
+        self.options.pack(side="left", fill="x", expand=True)
+        self.side = combo(r, ["Vorderseite"], 12)
+        self.side.pack(side="right", padx=(8, 0))
+        self.options.bind("<<ComboboxSelected>>", lambda _: self.select())
+        self.side.bind("<<ComboboxSelected>>", lambda _: self.preview())
+        self.reason = caption(
+            row(), "Name eingeben oder eine Illustration auswählen.", 9, "#466675"
+        )
+        self.reason.pack(fill="x")
+        r = row()
+        self.mode = combo(r, ["Automatisch", "Originalbild", "Eigene PSD"], 14)
+        self.mode.pack(side="left")
+        if template:
+            self.mode.current(2)
+        self.mode.bind("<<ComboboxSelected>>", lambda _: self.change_mode())
+        button(r, "Vorlagenordner …", self.pick_templates).pack(side="left", padx=7)
+        self.chosen = caption(r, "", 9, "#466675")
+        self.chosen.pack(side="left", fill="x", expand=True)
+        r = row()
+        caption(r, "03     Ausgabe", 11, "#126f66", True).pack(side="left")
+        self.measure = caption(r, "", 10, "#126f66", True)
+        self.measure.pack(side="right")
+        self.dpi = tk.Scale(
+            left,
+            from_=300,
+            to=2400,
+            resolution=50,
+            orient="horizontal",
+            showvalue=False,
+            bg=left["bg"],
+            fg="#126f66",
+            troughcolor="#c5d5d6",
+            highlightthickness=0,
+            sliderlength=18,
+            bd=0,
+            command=lambda _: self.update_dpi(),
+        )
+        self.dpi.set(1200)
+        self.dpi.pack(fill="x", pady=3)
+        self.widgets.append((self.dpi, "normal"))
+        self.update_dpi()
+        r = row()
+        self.up = combo(r, ["Upscayl · Auto", "Upscayl · 4×", "KI aus"], 17)
+        self.up.pack(side="left")
+        self.layered = tk.BooleanVar(value=True)
+        project = tk.Checkbutton(
+            r,
+            text="Bearbeitbares PhotoCraft-Projekt",
+            variable=self.layered,
+            bg=r["bg"],
+            fg="#263948",
+            activebackground=r["bg"],
+        )
+        project.pack(side="left", padx=7)
+        self.widgets.append((project, "normal"))
+        r = row()
+        button(r, "Zielordner …", self.browse_output).pack(side="left")
+        self.destination = caption(r, self.folder.name, 9, "#466675")
+        self.destination.pack(side="left", padx=8)
+        button(r, "Exportieren", self.export, True).pack(side="right")
+        self.bar = ttk.Progressbar(left, mode="indeterminate", length=200)
+        self.bar.pack(fill="x", pady=(7, 4))
+        self.status = caption(left, "Bereit", 9, "#415c65", wraplength=485, justify="left")
+        self.status.pack(fill="x")
+        self.title = caption(right, "DRUCKVORSCHAU", 10, "#85d5c1", True)
+        self.title.pack(fill="x")
+        self.image = tk.Label(right, text="Deine Kartenvorschau", bg=right["bg"], fg="#a6b8bf")
+        self.image.pack(expand=True, fill="both", pady=9)
+        self.description = caption(right, "", 10, "#f0f3f5", True, wraplength=290, justify="left")
+        self.description.pack(fill="x")
+        self.notice = caption(right, "", 9, "#b5c5ce", wraplength=288, justify="left")
+        self.notice.pack(fill="x", pady=8)
+        r = tk.Frame(right, bg=right["bg"])
+        r.pack(fill="x")
+        button(r, "Ordner öffnen", self.open_folder).pack(side="left")
+        button(r, "Projekt öffnen", self.open_project).pack(side="right")
+        self.name.focus_set()
+        self.demo()
+
+    def demo(self):
+        card = json.loads((ROOT / "photocraft_demo.json").read_text("utf8"))
+        self.populate(([card], 0, "Demo · zum Start einen Namen eingeben oder ein Bild wählen."))
+
+    def close(self):
+        if self.pending:
+            self.root.bell()
+            return
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.root.destroy()
+
+    def run(self, func, callback, message):
+        if self.pending:
+            return
+        self.pending = True
+        for widget, _ in self.widgets:
+            widget.configure(state="disabled")
+        self.status.configure(text=message)
+        self.bar.start(14)
+        task = self.pool.submit(func)
+
+        def poll():
+            while not self.messages.empty():
+                self.status.configure(text=self.messages.get())
+            if not task.done():
+                self.root.after(120, poll)
+                return
+            self.bar.stop()
+            self.pending = False
+            for widget, state in self.widgets:
+                widget.configure(state=state)
+            try:
+                self.status.configure(text="Bereit")
+                callback(task.result())
+            except Exception as exc:
+                self.status.configure(text="Vorgang angehalten")
+                messagebox.showerror("Proxyshop", str(exc), parent=self.root)
+
+        self.root.after(120, poll)
+
+    def update_dpi(self):
+        d = self.dpi.get()
+        self.measure.configure(
+            text=f"{d} dpi    ·    {round(3264 * d / 1200)} × {round(4440 * d / 1200)} px"
+        )
+
+    def browse(self, as_art=False):
+        f = filedialog.askopenfilename(
+            filetypes=[("Illustration", "*.jpg *.jpeg *.png *.tif *.tiff *.webp")]
+        )
+        if f:
+            self.art = Path(f)
+            self.art_text.configure(text=self.art.name[:24])
+            if as_art and self.cards:
+                self.art_side = self.side.current()
+                self.status.configure(text="Eigenes Motiv für die ausgewählte Seite.")
+            else:
+                self.name.delete(0, "end")
+                self.find()
+
+    def clear_art(self):
+        self.art = None
+        self.art_text.configure(text="Automatisch aus der Ausgabe")
+
+    def find(self):
+        name = self.name.get().strip()
+        lang = self.lang.get()
+        art = self.art
+        if not name and not art:
+            self.status.configure(text="Bitte einen Namen eingeben oder ein Artwork wählen.")
+            return
+        self.cards = []
+        self.options.configure(values=[])
+        self.options.set("")
+        self.run(
+            lambda: resolve(name, art, lang),
+            self.populate,
+            "Vergleiche Artwork und verfügbare Drucke …",
+        )
+
+    def exact(self):
+        args = self.code.get(), self.number.get(), self.lang.get()
+        self.cards = []
+        self.options.configure(values=[])
+        self.options.set("")
+        self.run(
+            lambda: ([lookup(*args)], 0, "Set und Sammlernummer vorgegeben"),
+            self.populate,
+            "Lade Druck …",
+        )
+
+    def open_json(self):
+        f = filedialog.askopenfilename(filetypes=[("Kartendaten", "*.json")])
+        if f:
+
+            def read():
+                card = json.loads(Path(f).read_text("utf-8-sig"))
+                validate(card)
+                return [card], 0, "Lokale Kartendaten"
+
+            self.run(read, self.populate, "Lade JSON …")
+
+    def populate(self, result):
+        self.query = self.name.get().strip()
+        self.cards, side, note = result
+        self.reason.configure(text=note)
+        self.options.configure(
+            values=[
+                label(c) if c.get("set") and c.get("collector_number") else c["name"]
+                for c in self.cards
+            ]
+        )
+        self.options.current(0)
+        self.art_side = side
+        self.select(side)
+
+    def select(self, side=0):
+        if not self.cards:
+            return
+        c = self.cards[self.options.current()]
+        dual = bool(c.get("card_faces") and c["card_faces"][0].get("image_uris"))
+        self.side.configure(values=["Vorderseite", "Rückseite"] if dual else ["Vorderseite"])
+        self.side.current(side if dual else 0)
+        self.preview()
+
+    def current(self):
+        return face(self.cards[self.options.current()], self.side.current())
+
+    def layout(self):
+        if self.mode.current() == 1:
+            return None
+        if self.mode.current() == 2:
+            return self.template
+        return locate(self.current(), self.templates)
+
+    def change_mode(self):
+        if self.mode.current() == 2:
+            name = filedialog.askopenfilename(filetypes=[("Kompatible Proxyshop-Vorlage", "*.psd")])
+            if name:
+                self.template = Path(name)
+            else:
+                self.mode.current(0)
+        self.preview()
+
+    def pick_templates(self):
+        folder = filedialog.askdirectory()
+        if folder:
+            self.templates = Path(folder)
+            self.mode.current(0)
+            self.preview()
+
+    def preview(self):
+        if not self.cards:
+            return
+        self.generation += 1
+        gen = self.generation
+        c = self.current()
+        try:
+            path = self.layout()
+        except Exception as exc:
+            self.status.configure(text=str(exc))
+            return
+        self.chosen.configure(text=path.name if path else "Originalbild")
+        self.title.configure(text="REFERENZ   /   " + c.get("set", "Demo").upper())
+        self.description.configure(text=c.get("printed_name", c["name"]))
+        self.notice.configure(
+            text=(
+                "PSD mit echten Textebenen. Die Vorschau zeigt die gewählte Ausgabe."
+                if path
+                else "Originalrahmen mit gerasterter Schrift. Eigene Illustration nur bei erkanntem Bildfenster."
+            )
+        )
+        self.image.configure(image="", text="Vorschau wird geladen …")
+        url = c.get("image_uris", {}).get("normal")
+
+        def read():
+            source = (
+                io.BytesIO(fetch(url, "jpg", 30 * 86400))
+                if url
+                else self.art or ROOT / "src/img/test.jpg"
+            )
+            with Image.open(source) as im:
+                im.thumbnail((292, 408))
+                return im.copy()
+
+        task = self.pool.submit(read)
+
+        def poll():
+            if gen != self.generation:
+                return
+            if not task.done():
+                self.root.after(120, poll)
+                return
+            try:
+                self.show(task.result())
+            except Exception:
+                self.image.configure(text="Keine Vorschau verfügbar", image="")
+
+        self.root.after(90, poll)
+
+    def show(self, im):
+        self.photo = ImageTk.PhotoImage(im)
+        self.image.configure(image=self.photo, text="")
+
+    def edit(self):
+        if not self.cards:
+            return
+        if not self.layout():
+            messagebox.showinfo("Originalbild", "Im Originalbild ist die Schrift gerastert.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Kartentext bearbeiten")
+        c = self.current()
+        editor = tk.Text(dialog, width=68, height=19, wrap="word", padx=12, pady=12, undo=True)
+        fields = (
+            "name",
+            "mana_cost",
+            "type_line",
+            "oracle_text",
+            "flavor_text",
+            "power",
+            "toughness",
+            "printed_name",
+            "printed_type_line",
+            "printed_text",
+            "loyalty",
+        )
+        editor.insert(
+            "1.0", json.dumps({k: c[k] for k in fields if k in c}, ensure_ascii=False, indent=2)
+        )
+        editor.pack(fill="both", expand=True)
+
+        def save():
+            try:
+                values = json.loads(editor.get("1.0", "end"))
+                if not isinstance(values, dict) or not set(values).issubset(fields):
+                    raise ValueError("Nur Textfelder bearbeiten.")
+                edited = {**{k: v for k, v in c.items() if k not in fields}, **values}
+                validate(edited)
+                target = self.cards[self.options.current()]
+                if "_side" in c:
+                    target = target["card_faces"][c["_side"]]
+                for key in fields:
+                    target.pop(key, None)
+                target.update(values)
+                dialog.destroy()
+                self.preview()
+            except Exception as e:
+                messagebox.showerror("Eingabe", str(e), parent=dialog)
+
+        ttk.Button(dialog, text="Übernehmen", command=save).pack(pady=8)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+    def browse_output(self):
+        path = filedialog.askdirectory()
+        if path:
+            self.folder = Path(path)
+            self.destination.configure(text=self.folder.name)
+
+    def open_folder(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(self.folder))
+
+    def open_project(self):
+        if len(self.files) > 1:
+            subprocess.Popen([str(Path(CLI).with_name("photocraft.exe")), str(self.files[1])])
+        else:
+            self.status.configure(text="Zuerst eine Karte mit PhotoCraft-Projekt exportieren.")
+
+    def export(self):
+        if not self.cards or self.name.get().strip() != self.query:
+            self.find()
+            return
+        try:
+            card = self.cards[self.options.current()]
+            c = self.current()
+            dpi = self.dpi.get()
+            path = self.layout()
+            output = output_file(self.folder, c, dpi)
+            art = self.art if self.side.current() == self.art_side else None
+            if not c.get("image_uris") and not art and c["name"] == "Cloud Navigator":
+                art = ROOT / "src/img/test.jpg"
+            if art:
+                with Image.open(art) as im:
+                    ratio = im.width / im.height
+                if (
+                    0.69 < ratio < 0.75
+                    and c.get("image_uris")
+                    and messagebox.askyesno(
+                        "Ganzes Kartenbild?",
+                        "Das Bild hat Kartenformat. Nur zur Erkennung verwenden und das Artwork der Ausgabe einsetzen?",
+                    )
+                ):
+                    art = None
+            if path is None:
+                if art and (c.get("border_color") == "borderless" or c.get("full_art")):
+                    if not messagebox.askyesno(
+                        "Originalrahmen",
+                        "Das Motiv reicht bis zum Kartenrand. Die Illustration lässt sich hier nicht getrennt ersetzen. Die gewählte Originalausgabe unverändert exportieren?",
+                    ):
+                        return
+                    art = None
+                card = dict(card, _reference=True)
+            args = (
+                card,
+                path,
+                art,
+                output,
+                self.layered.get(),
+                self.messages.put,
+                dpi,
+                ("auto", "4x", "off")[self.up.current()],
+                self.side.current(),
+            )
+            self.run(lambda: render(*args), self.done, "Export wird vorbereitet …")
+        except Exception as e:
+            messagebox.showerror("Export", str(e))
+
+    def done(self, paths):
+        self.generation += 1
+        self.files = paths
+        self.status.configure(text="Gespeichert   ·   " + paths[0].name)
+        self.title.configure(text="EXPORT   /   PNG")
+        with Image.open(paths[0]) as im:
+            self.notice.configure(
+                text=f"{im.width} × {im.height} px   ·   {round(im.info['dpi'][0])} ppi"
+            )
+            im.thumbnail((292, 408))
+            self.show(im)
 
 
 def gui(template, folder):
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
-
     root = tk.Tk()
-    root.title("Proxyshop  ·  PhotoCraft")
-    root.minsize(700, 545)
-    root.columnconfigure(0, weight=1)
-    root.rowconfigure(0, weight=1)
-    pane = ttk.Frame(root, padding=18)
-    pane.grid(sticky="nsew")
-    pane.columnconfigure(1, weight=1)
-    pane.rowconfigure(5, weight=1)
-    pool = ThreadPoolExecutor(max_workers=1)
-    status = tk.StringVar(value="Demo bereit. Für eigene Karten Kartendaten und Illustration wählen.")
-    psd, art, dest = [tk.StringVar(value=str(p)) for p in (template, ROOT / "src/img/test.jpg", folder)]
-    layered = tk.BooleanVar(value=True)
-    data = {}
-    busy = False
-
-    def choose(var, kind):
-        if kind == "folder":
-            path = filedialog.askdirectory()
-        else:
-            formats = {"psd": "*.psd", "art": "*.jpg *.jpeg *.png *.tif *.tiff *.webp"}
-            path = filedialog.askopenfilename(filetypes=[(kind.upper(), formats[kind])])
-        if path:
-            var.set(path)
-
-    ttk.Label(pane, text="Proxyshop   /   PhotoCraft", font=("Segoe UI", 17, "bold")).grid(
-        row=0, columnspan=3, sticky="w", pady=(0, 10))
-    for row, (title, var, kind) in enumerate([
-        ("Vorlage", psd, "psd"), ("Illustration", art, "art"), ("Ausgabe", dest, "folder")
-    ], 1):
-        ttk.Label(pane, text=title).grid(row=row, column=0, sticky="w")
-        ttk.Entry(pane, textvariable=var).grid(row=row, column=1, sticky="ew", padx=8, pady=3)
-        ttk.Button(pane, text="Wählen …", command=lambda v=var, k=kind: choose(v, k)).grid(row=row, column=2)
-
-    bar = ttk.Frame(pane)
-    bar.grid(row=4, columnspan=3, sticky="ew", pady=(14, 8))
-    code, number, lang = tk.StringVar(), tk.StringVar(), tk.StringVar(value="en")
-    for title, var in (("Set", code), ("Nr.", number)):
-        ttk.Label(bar, text=title).pack(side="left")
-        ttk.Entry(bar, textvariable=var, width=8).pack(side="left", padx=(4, 10))
-    ttk.Combobox(bar, textvariable=lang, values=["en", "de"], state="readonly", width=4).pack(
-        side="left", padx=(0, 10))
-    editor = tk.Text(pane, font=("Segoe UI", 11), wrap="word", height=12,
-                     width=65, padx=10, pady=8, undo=True)
-    editor.grid(row=5, columnspan=3, sticky="nsew")
-    fields = ("name", "mana_cost", "type_line", "oracle_text", "power", "toughness", "flavor_text")
-
-    def populate(card):
-        nonlocal data
-        data = dict(card)
-        editor.delete("1.0", "end")
-        shown = {k: card[k] for k in (*fields, "printed_name", "printed_type_line", "printed_text") if k in card}
-        editor.insert("1.0", json.dumps(shown, indent=2, ensure_ascii=False))
-        status.set(f"{card['name']}   ·   {card.get('set', 'Lokal').upper()} {card.get('collector_number','')}")
-
-    def load_file():
-        path = filedialog.askopenfilename(filetypes=[("Kartendaten", "*.json")])
-        if path:
-            try:
-                card = json.loads(Path(path).read_text("utf-8-sig"))
-                validate(card)
-                populate(card)
-            except Exception as exc:
-                messagebox.showerror("Kartendaten", str(exc))
-
-    def run(job, callback, title):
-        nonlocal busy
-        if busy:
-            return
-        busy = True
-        status.set(title)
-        for widget in (fetch, load, start, editor):
-            widget.configure(state="disabled")
-        progress.start(15)
-        task = pool.submit(job)
-
-        def poll():
-            nonlocal busy
-            if not task.done():
-                root.after(150, poll)
-                return
-            busy = False
-            progress.stop()
-            for widget in (fetch, load, start, editor):
-                widget.configure(state="normal")
-            try:
-                callback(task.result())
-            except Exception as exc:
-                status.set("Vorgang fehlgeschlagen.")
-                messagebox.showerror("Proxyshop", str(exc))
-        root.after(150, poll)
-
-    def download():
-        args = code.get(), number.get(), lang.get()
-        run(lambda: lookup(*args), populate, "Lade Kartendaten von Scryfall …")
-
-    def done(paths):
-        status.set("Gespeichert   ·   " + paths[0].name)
-        if len(paths) == 2 and messagebox.askyesno("Fertig", "Projekt in PhotoCraft öffnen?"):
-            subprocess.Popen([str(Path(CLI).with_name("photocraft.exe")), str(paths[1])])
-        elif os.name == "nt":
-            os.startfile(str(paths[0].parent))
-
-    def export():
-        try:
-            card = {k: v for k, v in data.items() if k not in fields and not k.startswith("printed_")}
-            card.update(json.loads(editor.get("1.0", "end")))
-            validate(card)
-            if Path(art.get()) == ROOT / "src/img/test.jpg" and card["name"] != "Cloud Navigator":
-                raise ValueError("Bitte zuerst eine eigene Illustration wählen.")
-            prefix = " ".join(str(card.get(k, "")) for k in ("set", "collector_number", "lang", "name"))
-            stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", prefix.strip())[:110].strip(". ")
-            path = Path(dest.get()) / f"{stem}.png"
-            index = 1
-            while path.exists() or path.with_suffix(".pcraft").exists():
-                index += 1
-                path = Path(dest.get()) / f"{stem} ({index}).png"
-            args = card, psd.get(), art.get(), path, layered.get()
-            run(lambda: render(*args), done, "PhotoCraft rendert …")
-        except Exception as exc:
-            messagebox.showerror("Eingabe prüfen", str(exc))
-
-    fetch = ttk.Button(bar, text="Von Scryfall laden", command=download)
-    fetch.pack(side="left")
-    load = ttk.Button(bar, text="JSON öffnen …", command=load_file)
-    load.pack(side="left", padx=8)
-    ttk.Checkbutton(pane, variable=layered, text="Bearbeitbares PhotoCraft-Projekt zusätzlich zum PNG speichern").grid(
-        row=6, columnspan=3, sticky="w", pady=8)
-    progress = ttk.Progressbar(pane, mode="indeterminate")
-    progress.grid(row=7, columnspan=3, sticky="ew", pady=4)
-    ttk.Label(pane, textvariable=status, wraplength=480).grid(row=8, columnspan=2, sticky="w")
-    start = ttk.Button(pane, text="Karte erstellen", command=export)
-    start.grid(row=8, column=2, pady=6)
-    populate(json.loads((ROOT / "photocraft_demo.json").read_text("utf-8")))
-    root.protocol("WM_DELETE_WINDOW", lambda: root.bell() if busy else root.destroy())
+    Studio(root, folder, template)
     root.mainloop()
-    pool.shutdown()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--template", type=Path, default=ROOT / "templates/normal.psd")
+    parser.add_argument("--template", type=Path)
     parser.add_argument("--folder", type=Path, default=ROOT / "out")
     parser.add_argument("--card", type=Path)
+    parser.add_argument("--name")
     parser.add_argument("--art", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--dpi", type=int, default=1200)
+    parser.add_argument("--upscale", choices=["auto", "off", "4x"], default="auto")
+    parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
-    if not any((args.card, args.art, args.out)):
+    if not any((args.card, args.name, args.art, args.out)):
         gui(args.template, args.folder)
         return
-    if not all((args.card, args.art, args.out)):
-        parser.error("--card, --art und --out bitte zusammen angeben")
+    if not args.out:
+        parser.error("--out fehlt")
     try:
-        card = json.loads(args.card.read_text("utf-8-sig"))
-        render(card, args.template, args.art, args.out, not args.png_only, print)
+        side = 0
+        if args.card:
+            card = json.loads(args.card.read_text("utf-8-sig"))
+        else:
+            cards, side, note = resolve(args.name or "", args.art)
+            card = cards[0]
+            print(note, label(card))
+        render(
+            card,
+            args.template,
+            args.art,
+            args.out,
+            not args.png_only,
+            print,
+            args.dpi,
+            args.upscale,
+            1 if args.back else side,
+        )
     except Exception as exc:
         parser.exit(1, f"{exc}\n")
 

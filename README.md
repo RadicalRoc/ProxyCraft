@@ -1,28 +1,50 @@
-# Proxyshop for PhotoCraft · Preview
+# Proxyshop für PhotoCraft 0.2
 
-This fork adds an independent **PhotoCraft** renderer and German desktop interface to [Investigamer/Proxyshop](https://github.com/Investigamer/Proxyshop). The original Photoshop entry point remains in `main.py`. The two backends run in separate processes. This preview uses Proxyshop’s frame logic, symbol table, fonts and normal PSD template.
+Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
 
-## Quick start on Windows
+## Installation unter Windows
 
-1. Install PhotoCraft with its CLI (tested with 0.24.6), Python 3.11+ with Tk and Pillow (`python -m pip install Pillow`). Set `PHOTOCRAFT_CLI` to the CLI executable if it is outside Program Files and PATH.
-2. Install the Proxyshop fonts from `fonts/`, including Beleren Proxy, Plantin MT Pro and Proxyglyph. Supply your own Proxyshop `templates/normal.psd` (3264 × 4440 at 1200 ppi). Template and generated files stay local.
-3. Run `python photocraft.py`. Select **Karte erstellen** to test with the bundled fictional card. For a real job, choose local artwork and supply one card JSON or request a specific printing via **Set / Nr. / en or de**. The Scryfall request sends the edition, number and language. Images are never uploaded.
-4. Save the PNG for printing. Enable the project checkbox for a layered `.pcraft` with editable type. Each project can take hundreds of MB. Run only one render at a time on memory-constrained PCs.
+1. PhotoCraft mit CLI installieren. Getestet mit PhotoCraft 0.24.6 und Python 3.12 mit Tk. Falls die CLI außerhalb von Program Files und PATH liegt, die Umgebungsvariable `PHOTOCRAFT_CLI` setzen.
+2. Im Repository `python -m pip install -r requirements-photocraft.txt` ausführen und die benötigten Schriften aus `fonts` installieren. Dazu gehören Beleren Proxy, Plantin MT Pro, Proxyglyph und für Retro-Karten Magic:the Gathering.
+3. Eigene Proxyshop-PSDs unter `templates` ablegen oder über **Vorlagenordner** auswählen. Die unterstützten Vorlagen messen 3264 × 4440 Pixel bei 1200 ppi. Eigene PSDs benötigen passende Ebenennamen.
+4. Zum Start `python photocraft.py` aufrufen. Unter Windows lassen sich lokale Pfade über `%LOCALAPPDATA%\ProxyshopPhotoCraft\settings.json` einstellen. Ein Beispiel für eine optionale Konfiguration folgt hier.
 
-## Command line
+```json
+{
+  "templates": ["D:/Proxyshop/templates"],
+  "symbols": "D:/Proxyshop/src/img/symbols/set",
+  "upscayl": "D:/Upscayl/resources"
+}
+```
+
+## Karte erstellen
+
+- **Erkennen** sucht anhand des Kartennamens. **Bild erkennen** vergleicht eine Illustration lokal mit einem Bildindex. Ein Dateiname im Format `Karte [SET] {123}.png` liefert direkt die Edition. **Als Motiv** setzt eine eigene Illustration bei der ausgewählten Karte ein.
+- Bei mehreren Drucken bevorzugt die Suche eine passende bearbeitbare Vorlage und reguläre Ausgaben, dann das Erscheinungsdatum. Bei gleichem Artwork in mehreren Sets bitte die Vorauswahl prüfen. Alternativ sind Setcode und Nummer direkt wählbar. Bei Doppelkarten eine Seite pro Export auswählen.
+- Die Vorschau zeigt vor dem Export die Referenz und danach das Ergebnis. In der automatischen Auswahl bestimmen Layout, Rahmengeneration, Effekte, Karten- und Editionstyp die Vorlage. Die App verwendet das lokale Set-Symbol in der passenden Seltenheit oder färbt die Scryfall-Silhouette ein.
+- **Upscayl · Auto** nutzt bei kleinen Motiven nach Möglichkeit das Modell High Fidelity 4× aus Upscayl 2.15. **KI aus** deaktiviert die KI-Vergrößerung. Die automatische Variante kann auf normale Skalierung zurückfallen. KI kann Bilddetails verändern.
+- Der Regler verändert Pixelzahl und Auflösungsangabe bei konstantem Druckformat einschließlich Beschnitt. 1200 ppi ergeben 3264 × 4440 Pixel, 2400 ppi ergeben 6528 × 8880 Pixel. Die tatsächliche Druckerauflösung hängt vom Gerät ab. Außerhalb von 1200 ppi werden die Rahmenschichten für die Skalierung zusammengefasst. Texte bleiben bei unterstützten PSDs als Textebenen erhalten. Die PNG-Datei ist immer flach.
+- Das optionale PhotoCraft-Projekt benötigt zusätzlichen Speicherplatz. Die App erstellt temporäre Arbeitskopien. Die PSD-Originale werden nicht verändert. Vorhandene Exporte werden nicht überschrieben.
+
+## Vorlagen und Grenzen
+
+Unterstützt werden normal, normal-extended, normal-classic, UniversesBeyond, snow, miracle, mutate, tf-front/back, mdfc-front/back sowie pw mit drei oder vier Fähigkeiten. Die Ausgabe basiert auf Scryfall-Daten und den installierten Vorlagen. Typografie, Wortlaut, Sammelnummern, Sonderzeichen und Grafiken können von der gedruckten Karte abweichen. Die ursprünglichen Platzhalter für die Fußzeile bleiben ausgeblendet. Bitte Rechte und erforderliche Urheberangaben der verwendeten Werke beachten.
+
+Für fehlende oder komplexe Rahmen verwendet **Originalbild** das Bild der ausgewählten Ausgabe mit gerasterter Schrift. Dabei werden keine editierbaren Texte erfunden. Eine eigene Illustration kann nur bei sicher erkanntem rechteckigem Bildfenster eingesetzt werden. Bei randlosen Karten bleibt das Originalmotiv erhalten. Eine hohe Ausgabeauflösung stellt keine fehlenden Bilddetails wieder her.
+
+## Datenquellen
+
+[Kartendaten und Referenzen von Scryfall](https://scryfall.com/). Eigene Bilddateien bleiben lokal. Suchbegriffe, Editionskennungen und erkannte Karten-IDs werden für den Abruf übermittelt. Der lokale Bildvergleich verwendet den separat geladenen [ManaMesh-Index von KarimLeexz](https://github.com/KarimLeexz/ManaMesh/tree/72c99fefa47f480e5c1a93a4fe885d49e1c26458) mit 70.574 Einträgen. Der Index enthält nicht jede Ausgabe. Zuschnitt, starke Bearbeitung und gemeinsam verwendete Illustrationen können eine Zuordnung verhindern. Bildindex, Cache, Illustrationen, zusätzliche Schriften, Modelle und PSDs werden durch dieses Update nicht mitgeliefert.
+
+## Kommandozeile und Tests
 
 ```powershell
-python photocraft.py --template templates/normal.psd --card photocraft_demo.json --art src/img/test.jpg --out out/demo.png
+python photocraft.py --name "Arcane Signet" --out out/signet.png --dpi 2400 --upscale auto
+python photocraft.py --card photocraft_demo.json --art src/img/test.jpg --out out/demo.png --png-only
 python -m unittest -v test_photocraft
 ```
 
-Append `--png-only` for a flat print file. Use `--folder` with the GUI to set a different output directory. Output includes the template bleed. Supply a separate illustration, not an already framed card. Art is scaled to cover the opening and centered. Full-size PNG resolution does not increase the native detail of low-resolution artwork.
-
-## Scope
-
-Supported in this preview are ordinary single-face cards on the standard template. The renderer selects frame colours, legendary crown and P/T, fits the name and typeline, reflows rules text, styles mana and italicises flavour. It uses printed text where provided, otherwise Oracle text. Set selection identifies the data source. It does not reconstruct the exact original typesetting, historical wording or variant frame. Review line breaks, unusual symbols, very long text and colours before printing. Set icons, artist and collector lines, alternate layouts, plugin automation and exact matching of special printings are out of scope for this version. The template's placeholder legal group is hidden. Respect the rights and attribution requirements of the artwork you use.
-
-The adapter opens a private PhotoCraft stdio session with restricted read and write folders and does not automate your open documents. The local demo and tests require no network. The original project and this source use the [MPL 2.0](LICENSE.md). Third-party assets retain their respective terms.
+Der Quellcode steht unter der [MPL 2.0](LICENSE.md). Für Drittinhalte gelten die jeweiligen Bedingungen.
 
 ---
 

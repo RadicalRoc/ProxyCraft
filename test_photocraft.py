@@ -1,11 +1,13 @@
 """Run with python -m unittest test_photocraft."""
+
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from photocraft import lookup
+from photocraft import lookup, output_file
+from photocraft_catalog import face, features, resolve, template_spec
 from photocraft_engine import ROOT, child, get_frame_details, render, styled, validate
 
 
@@ -24,7 +26,7 @@ class PhotoCraftTests(unittest.TestCase):
     def test_mana(self):
         text, runs = styled("Äther {2}{U}{W}, {T}")
         self.assertEqual(text, "Äther o2ouow, ot")
-        self.assertEqual("".join(text[r["start"]:r["end"]] for r in runs), "o2ouowot")
+        self.assertEqual("".join(text[r["start"] : r["end"]] for r in runs), "o2ouowot")
         self.assertEqual(len({r["color"] for r in runs[1::2]}), 4)
 
     def test_unknown_symbol(self):
@@ -39,10 +41,10 @@ class PhotoCraftTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             child([dict(name="Art"), dict(name="Art")], "Art")
 
-    @patch("photocraft.urlopen")
+    @patch("photocraft_catalog.api")
     def test_wrong_edition(self, urlopen):
         card = dict(self.card, set="xxx", collector_number="42", lang="de")
-        urlopen.return_value.__enter__.return_value.read.return_value = json.dumps(card)
+        urlopen.return_value = card
         with self.assertRaises(ValueError):
             lookup("abc", "42", "de")
 
@@ -55,6 +57,90 @@ class PhotoCraftTests(unittest.TestCase):
                 render(self.card, original, original, target)
             self.assertEqual(original.read_bytes(), b"untouched")
             self.assertFalse(target.exists())
+
+    def test_german_type(self):
+        from photocraft_catalog import type_label
+
+        self.assertEqual(type_label(dict(lang="de", type_line="Instant")), "Spontanzauber")
+        self.assertEqual(
+            type_label(dict(lang="de", type_line="Land", printed_type_line="Original")), "Original"
+        )
+
+    def test_templates(self):
+        for tags, expected in [
+            (dict(frame="1997"), "normal-classic"),
+            (dict(frame_effects=["extendedart"]), "normal-extended"),
+            (dict(frame_effects=["miracle"], frame="2003"), "miracle"),
+            (dict(type_line="Basic Snow Land — Island"), "snow"),
+            (dict(promo_types=["universesbeyond"]), "UniversesBeyond"),
+            (dict(layout="mutate"), "mutate"),
+            (
+                dict(
+                    type_line="Legendary Planeswalker — Test",
+                    loyalty="4",
+                    frame="2015",
+                    border_color="black",
+                    oracle_text="+1: A\n0: B\n−4: C",
+                ),
+                "pw",
+            ),
+            (dict(border_color="borderless"), "reference"),
+            (dict(layout="saga"), "reference"),
+        ]:
+            with self.subTest(tags=tags):
+                self.assertEqual(template_spec(dict(self.card, **tags)), expected)
+
+    def test_two_faces(self):
+        cards = [
+            dict(self.card, image_uris={"normal": "test"}),
+            dict(name="Night", type_line="Land"),
+        ]
+        for layout, prefix in [("transform", "tf"), ("modal_dfc", "mdfc")]:
+            card = dict(self.card, layout=layout, card_faces=cards)
+            self.assertEqual(template_spec(face(card)), prefix + "-front")
+            back = face(card, 1)
+            self.assertEqual(template_spec(back), prefix + "-back")
+            self.assertNotIn("power", back)
+            self.assertEqual(back["name"], "Night")
+
+    def test_dpi_bounds(self):
+        for dpi in [0, 299, 2401]:
+            with self.assertRaises(ValueError):
+                render(self.card, None, None, "sample.png", dpi=dpi)
+
+    @patch("photocraft_catalog.search")
+    @patch("photocraft_catalog.api")
+    @patch("photocraft_catalog.recognize")
+    def test_shared_illustration(self, match, api, search):
+        match.return_value = ("uid", 0, 15)
+        first = dict(self.card, oracle_id="a", illustration_id="b", set="aa")
+        api.return_value = first
+        search.return_value = [dict(first, illustration_id="c"), first, dict(first, set="bb")]
+        ordered, side, note = resolve("", Path("example.png"))
+        self.assertIn("2 Drucken", note)
+        self.assertEqual(ordered[0]["set"], "aa")
+        self.assertEqual(len(ordered), 3)
+
+    @patch("photocraft_catalog.printing")
+    def test_explicit_filename(self, printing):
+        printing.return_value = self.card
+        resolve("", Path("Test (Normal) [FRC] {20}.png"))
+        printing.assert_called_once_with("FRC", "20", "en")
+
+    def test_output_numbering(self):
+        with TemporaryDirectory() as d:
+            first = output_file(d, self.card, 1200)
+            first.with_suffix(".pcraft").touch()
+            self.assertNotEqual(first, output_file(d, self.card, 1200))
+
+    def test_image_signatures(self):
+        self.assertEqual(features(ROOT / "src/img/test.jpg").shape[1], 32)
+
+    def test_no_external_svg_host(self):
+        from photocraft_catalog import fetch
+
+        with self.assertRaises(ValueError):
+            fetch("https://example.com/icon.svg", "svg")
 
 
 if __name__ == "__main__":

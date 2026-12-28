@@ -1,4 +1,5 @@
-"""PhotoCraft stdio adapter for Proxyshop normal.psd. No Adobe runtime needed."""
+"""PhotoCraft stdio adapter for Proxyshop templates. No Adobe runtime needed."""
+
 import json
 import os
 import re
@@ -8,15 +9,22 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image
+from PIL import Image, ImageOps
+
+from photocraft_assets import art_window, artwork, reference, symbol
+from photocraft_catalog import face, locate, template_spec, type_label
+from photocraft_psd import compact
 
 os.environ["PROXYSHOP_BACKEND"] = "photocraft"
-from src.frame_logic import get_frame_details
 from src.enums.mtg import mana_symbol_map
+from src.frame_logic import get_frame_details
 
 ROOT = Path(__file__).resolve().parent
-CLI = (os.environ.get("PHOTOCRAFT_CLI") or shutil.which("photocraft-cli")
-       or str(Path(os.getenv("ProgramFiles", "C:/Program Files")) / "PhotoCraft/photocraft-cli.exe"))
+CLI = (
+    os.environ.get("PHOTOCRAFT_CLI")
+    or shutil.which("photocraft-cli")
+    or str(Path(os.getenv("ProgramFiles", "C:/Program Files")) / "PhotoCraft/photocraft-cli.exe")
+)
 COLORS = dict(W="#fffbd6", U="#b0d7ed", B="#c3b9b5", R="#f3a185", G="#a5cead")
 GREY = "#cbc6c2"
 
@@ -26,10 +34,25 @@ def session(template, art, dest):
     """Use a private child process. Do not talk to the user's open documents."""
     env = os.environ.copy()
     env.pop("PHOTOCRAFT_CONTROL_PORT", None)
-    args = [CLI, "serve", "--automation-read-root", str(template.parent),
-            "--automation-read-root", str(art.parent), "--automation-write-root", str(dest)]
-    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    args = [
+        CLI,
+        "serve",
+        "--automation-read-root",
+        str(template.parent),
+        "--automation-read-root",
+        str(art.parent),
+        "--automation-read-root",
+        str(dest),
+        "--automation-write-root",
+        str(dest),
+    ]
+    proc = subprocess.Popen(
+        args,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
 
     def rpc(method, **params):
         payload = dict(id=1, method=method, params=params)
@@ -71,17 +94,25 @@ def styled(text):
         glyphs = mana_symbol_map[token]
         parts = token[1:-1].split("/")
         ink_index += 1
-        ink = "#{:02x}{:02x}{:02x}".format(13 + ink_index % 5,
-                                             13 + (ink_index // 5) % 5,
-                                             13 + (ink_index // 25) % 5)
+        ink = "#{:02x}{:02x}{:02x}".format(
+            13 + ink_index % 5, 13 + (ink_index // 5) % 5, 13 + (ink_index // 25) % 5
+        )
         colors = [ink] * len(glyphs)
         if len(glyphs) > 1:
             colors[0] = COLORS.get(parts[0], GREY)
         if len(glyphs) == 4:
             colors[1] = COLORS.get(parts[1], GREY)
         for glyph, color in zip(glyphs, colors):
-            runs.append(dict(start=len(result), end=len(result)+1, font="Proxyglyph",
-                             fontStyle="Regular", italic=False, color=color))
+            runs.append(
+                dict(
+                    start=len(result),
+                    end=len(result) + 1,
+                    font="Proxyglyph",
+                    fontStyle="Regular",
+                    italic=False,
+                    color=color,
+                )
+            )
             result += glyph
     return result, runs
 
@@ -89,10 +120,14 @@ def styled(text):
 def validate(card):
     if not isinstance(card, dict) or not card.get("name") or not card.get("type_line"):
         raise ValueError("Kartenname und Typzeile fehlen oder sind ungültig.")
-    if card.get("layout", "normal") != "normal" or card.get("card_faces"):
-        raise ValueError("Diese Version unterstützt nur einseitige Karten im normalen Layout.")
-    if any(t in card["type_line"] for t in ("Planeswalker", "Battle", "Saga", "Class —")):
-        raise ValueError("Für diese Karte ist eine eigene Vorlage nötig.")
+    if (
+        template_spec(card) == "reference"
+        and not card.get("image_uris")
+        and not card.get("card_faces")
+    ):
+        raise ValueError("Keine Referenz für das Sonderlayout vorhanden.")
+    if template_spec(card) == "reference" or card.get("card_faces") and "_side" not in card:
+        return
     if ("power" in card) != ("toughness" in card):
         raise ValueError("Stärke und Widerstand bitte zusammen angeben.")
     if "Creature" in card["type_line"] and "power" not in card:
@@ -104,11 +139,54 @@ def validate(card):
 def child(group, name):
     matches = [layer for layer in group if layer["name"] == name]
     if len(matches) != 1:
-        raise ValueError(f"Ebene {name!r} fehlt oder ist mehrdeutig. Bitte normal.psd verwenden.")
+        raise ValueError(f"Ebene {name!r} fehlt oder ist mehrdeutig. Bitte Vorlage prüfen.")
     return matches[0]
 
 
-def compose(rpc, card, art):
+def abilities(cmd, rpc, layers, card, rows, box):
+    graphics = child(layers, "Loyalty Graphics")["children"]
+    starting = child(graphics, "Starting Loyalty")["children"]
+    cmd("type.edit", layer=child(starting, "Text")["id"], text=str(card["loyalty"]))
+    _, top, _, h = box
+    height = (h - 68) / len(rows)
+    for i, line in enumerate(rows):
+        center = top + 20 + height * (i + 0.5)
+        match = re.match(r"^([+−-]?[0-9X]+):\s*", line)
+        left = 680 if match else 525
+        if match:
+            cost = match.group(1).replace("−", "-")
+            line = line[match.end() :]
+            group = child(graphics, cost[0] if cost[0] in "+-" else "0")
+            badge = cmd("layer.duplicate", layer=group["id"], name=f"Cost {i + 1}")["layer"]
+            cmd("layer.setProps", layers=[badge], visible=True)
+            branch = child(rpc("doc.inspect")["layers"], "Loyalty Graphics")["children"]
+            parts = child(branch, f"Cost {i + 1}")["children"]
+            _, y, _, bh = child(parts, "Symbol")["bounds"]
+            cmd("type.edit", layer=child(parts, "Cost")["id"], text=cost)
+            cmd("layer.translate", layer=badge, dx=0, dy=round(center - y - bh / 2))
+        source = child(graphics, "Ability Text")["id"]
+        layer = cmd("layer.duplicate", layer=source, name=f"Ability {i + 1}")["layer"]
+        cmd("layer.setProps", layers=[layer], visible=True)
+        text, runs = styled(line)
+        right = 2440 if i == len(rows) - 1 else 2860
+        cmd("type.edit", layer=layer, text=text, runs=runs, box=[left, top, right - left, 1800])
+        for step in range(19):
+            size = 8.1 - step * 0.2
+            cmd("type.setStyle", layer=layer, size=size, leading=size * 1.03)
+            info = cmd("type.info", layer=layer)
+            x0, y0, x1, y1 = info["bounds"]
+            if (
+                y1 - y0 <= height - 32
+                and info["lines"]
+                and info["lines"][-1]["end"] >= len(text.rstrip())
+            ):
+                cmd("type.edit", layer=layer, move=[0, round(center - (y0 + y1) / 2)])
+                break
+        else:
+            raise ValueError("Planeswalker-Fähigkeit zu lang. Originalansicht auswählen.")
+
+
+def compose(rpc, card, art, template, dpi, icon_file):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
 
@@ -116,13 +194,20 @@ def compose(rpc, card, art):
     if (doc["width"], doc["height"], doc["resolution"]) != (3264, 4440, 1200):
         raise ValueError("Erwartet wird Proxyshop normal.psd mit 3264 × 4440 Pixeln und 1200 ppi.")
     layers = doc["layers"]
+    outer = layers
+    pw = template == "pw"
+    if pw:
+        rows = card.get("printed_text", card["oracle_text"]).strip().splitlines()
+        branch = child(layers, "pw-" + str(len(rows)))
+        cmd("layer.setProps", layers=[branch["id"]], visible=True)
+        layers = branch["children"]
     labels = child(layers, "Text and Icons")["children"]
     frame = get_frame_details(card)
     kind = card["type_line"]
     pt = "power" in card
     legend = "Legendary" in kind
     land = "Land" in kind.split(" — ")[0].split()
-    show, hide = [], [child(layers, "Legal")["id"]]
+    show, hide = [], [child(outer, "Legal")["id"]]
 
     def choose(group, name):
         items = child(layers, group)["children"]
@@ -130,16 +215,57 @@ def compose(rpc, card, art):
             show.append(child(items, name)["id"])
         hide.extend(i["id"] for i in items if i["visible"] and i["name"] != name)
 
-    choose("Background", frame["background"])
-    choose("Name & Title Boxes", frame["twins"])
-    choose("Pinlines & Textbox", None if land else frame["pinlines"])
-    choose("Land Pinlines & Textbox", frame["pinlines"] if land else None)
-    choose("PT Box", frame["twins"] if pt else None)
-    choose("Legendary Crown", frame["pinlines"] if legend else None)
-    if legend:
-        borders = child(layers, "Border")["children"]
-        hide.append(child(borders, "Normal Border")["id"])
-        show.append(child(borders, "Legendary Border")["id"])
+    classic = template == "normal-classic"
+    ub = template.lower() == "universesbeyond"
+    shift = template.startswith(("tf-", "mdfc-"))
+    roots = {i["name"] for i in layers}
+    if pw:
+        choose("Background", frame["background"])
+        choose("Name & Title Boxes", frame["twins"])
+        choose("Pinlines", frame["pinlines"])
+    elif classic:
+        choose("Land" if land else "Nonland", frame["pinlines"] if land else frame["background"])
+    else:
+        choose("Background", frame["background"])
+        choose("Name & Title Boxes", frame["twins"])
+        choose("Pinlines & Textbox", None if land else frame["pinlines"])
+        if "Land Pinlines & Textbox" in roots:
+            choose("Land Pinlines & Textbox", frame["pinlines"] if land else None)
+        choose("PT Box", frame["twins"] if pt else None)
+        if "Legendary Crown" in roots:
+            choose("Legendary Crown", frame["pinlines"] if legend else None)
+        if legend:
+            borders = child(layers, "Border")["children"]
+            hide.append(child(borders, "Normal Border")["id"])
+            show.append(child(borders, "Legendary Border")["id"])
+    for item in labels:
+        if item["name"] in ("Expansion Symbol", "Card Name Shift" if not shift else "Card Name"):
+            hide.append(item["id"])
+    if template.startswith("tf-"):
+        icons = child(labels, "Transform")["children"]
+        choices = child(icons, "Back" if card.get("_side") else "Front")["children"]
+        icon = next((i for i in choices if i["name"] in card.get("frame_effects", [])), None)
+        if icon is None:
+            icon = child(choices, "sunmoondfc")
+        show.append(icon["id"])
+    if template.startswith("mdfc-"):
+        other = card["_other"]
+        marker = child(labels, "MDFC Back" if card.get("_side") else "MDFC Front")["children"]
+        for group, value in (
+            ("Top", frame["twins"]),
+            ("Bottom", get_frame_details(other)["twins"]),
+        ):
+            opts = child(marker, group)["children"]
+            show.append(
+                child(opts, value if value in [i["name"] for i in opts] else "Colorless")["id"]
+            )
+        other_kind = type_label({**other, "lang": card.get("lang")}).split(" — ")[0]
+        cmd("type.edit", layer=child(marker, "Left")["id"], text=other_kind.split()[-1])
+        opposite = other.get("mana_cost") or "".join(
+            re.findall(r"\{[WUBRGC]\}", other.get("oracle_text", ""))[:3]
+        )
+        value, styles = styled(opposite)
+        cmd("type.edit", layer=child(marker, "Right")["id"], text=value, runs=styles)
 
     def label(name, enabled=True):
         layer = child(labels, name)
@@ -148,23 +274,66 @@ def compose(rpc, card, art):
         (show if enabled else hide).append(layer["id"])
         return layer["id"]
 
-    name = label("Card Name")
-    typ = label("Typeline")
-    power = label("Power / Toughness", pt)
+    name = label("Card Name Shift" if shift else "Card Name")
+    indicator = card.get("color_indicator", [])
+    shifted = bool(indicator and "Color Indicator" in roots and not pw)
+    if shifted:
+        color = "".join(indicator)
+        options = child(layers, "Color Indicator")["children"]
+        pick = next((l for l in options if set(l["name"]) == set(color)), None)
+        shifted = bool(pick)
+        if pick:
+            show.extend([child(layers, "Color Indicator")["id"], pick["id"]])
+            hide.append(child(labels, "Typeline")["id"])
+    typ = label("Typeline Shift" if shifted else "Typeline")
+    power = None if pw else label("Power / Toughness", pt)
     cost = card.get("mana_cost", "")
     mana = label("Mana Cost", bool(cost))
     rules = card.get("printed_text", card.get("oracle_text", ""))
     flavor = card.get("flavor_text", "")
-    body = label("Rules Text - " + ("Creature" if pt else "Noncreature"), bool(rules or flavor))
+    if pw:
+        abilities(cmd, rpc, outer, card, rows, child(labels, "Textbox Reference")["bounds"])
+        rules = flavor = ""
+    if template == "mutate":
+        ability, _, rules = rules.partition("\n")
+        text, runs = styled(ability)
+        layer = label("Mutate")
+        mx, my, mw, mh = child(labels, "Mutate Reference")["bounds"]
+        cmd("type.edit", layer=layer, text=text, runs=runs, box=[mx + 42, my + 30, mw - 84, 1200])
+        for size in (7.25, 7, 6.75, 6.5, 6.25, 6, 5.75, 5.5):
+            cmd("type.setStyle", layer=layer, size=size, leading=size)
+            a, b, c, d = cmd("type.info", layer=layer)["bounds"]
+            if d - b < mh - 50:
+                cmd("type.edit", layer=layer, move=[0, round(my + (mh - b - d) / 2)])
+                break
+        else:
+            raise ValueError("Mutationstext zu lang.")
+    body = (
+        None
+        if pw
+        else label(
+            "Rules Text" if classic else "Rules Text - " + ("Creature" if pt else "Noncreature"),
+            bool(rules or flavor),
+        )
+    )
     cmd("layer.setProps", layers=hide, visible=False)
     cmd("layer.setProps", layers=show, visible=True)
+
+    if ub:
+        cmd("type.setStyle", layers=[name, typ, power], font="Beleren Proxy", weight=700)
+        cmd("type.setStyle", layer=body, font="Plantin MT Pro", size=9, leading=9)
+    suffix = " Land" if land and classic else ""
+    sx, sy, sw, sh = child(labels, "Expansion Reference" + suffix)["bounds"]
+    if ub:
+        sx, sw = sx + sw - 180, 180
+    bx, by, bw, bh = child(labels, "Textbox Reference" + suffix)["bounds"]
 
     # type.info bounds are LTRB, unlike doc.inspect layer bounds (XYWH).
     def headline(layer, text, right):
         info = cmd("type.edit", layer=layer, text=text)
         x0, _, x1, _ = info["bounds"]
         if x1 > right:
-            size = info["runs"][0]["style"]["size_pt"] * (right-x0-8) / (x1-x0)
+            size = info["runs"][0]["style"]["size_pt"] * (right - x0 - 8) / (x1 - x0)
             if size < 5.5:
                 raise ValueError(f"Text zu lang für die Vorlage – {text}")
             cmd("type.setStyle", layer=layer, size=size)
@@ -177,7 +346,7 @@ def compose(rpc, card, art):
         info = cmd("type.edit", layer=mana, text=text, runs=runs, name="Mana Cost")
         right = info["bounds"][0] - 50
     headline(name, card.get("printed_name", card["name"]), right)
-    headline(typ, card.get("printed_type_line", kind), 2870)
+    headline(typ, type_label(card), sx - 40 if icon_file else bx + bw - 35)
     if pt:
         info = cmd("type.edit", layer=power, text=f"{card['power']}/{card['toughness']}")
         if info["bounds"][2] - info["bounds"][0] > 401:
@@ -188,37 +357,154 @@ def compose(rpc, card, art):
         if flavor:
             if text:
                 text += "\n"
-            runs.append(dict(start=len(text), end=len(text)+len(flavor), italic=True))
+            runs.append(dict(start=len(text), end=len(text) + len(flavor), italic=True))
             text += flavor
         info = cmd("type.edit", layer=body, text=text, runs=runs)
-        top, bottom = 2794, 3800 if pt else 3940
+        top, bottom = by + 40, by + bh - 45
+        if not classic and (pt or template.startswith("mdfc-")):
+            bottom -= 160
         # Reflow with the engine's own font metrics, never guess from character count.
         for step in range(13):
             x0, y0, x1, y1 = info["bounds"]
-            if (info["lines"] and info["lines"][-1]["end"] >= len(text.rstrip())
-                    and y1-y0 <= bottom-top and x1 <= 2880 and x0 >= 365):
+            if (
+                info["lines"]
+                and info["lines"][-1]["end"] >= len(text.rstrip())
+                and y1 - y0 <= bottom - top
+                and x1 <= bx + bw - 12
+                and x0 >= bx + 10
+            ):
                 break
-            cmd("type.setStyle", layer=body, size=8.75-step*.25, leading=8.75-step*.25)
+            cmd("type.setStyle", layer=body, size=8.75 - step * 0.25, leading=8.75 - step * 0.25)
             info = cmd("type.info", layer=body)
         else:
             raise ValueError("Text passt nicht vollständig in das Textfeld.")
-        cmd("type.edit", layer=body, move=[0, round((top+bottom-y0-y1)/2)])
+        cmd("type.edit", layer=body, move=[0, round((top + bottom - y0 - y1) / 2)])
 
+    layers = outer
     x, y, w, h = child(layers, "Art Frame")["bounds"]
+    if pw and len(rows) == 4:
+        h -= 284
+    anchor = child(layers, "Layer 1")["id"]
+    scale = dpi / 1200
+    if dpi != 1200:
+        # Keep live type and artwork separate. Resize the visible frame composite
+        # only, then place the full-resolution illustration and set icon.
+        live = (
+            [
+                child(layers, "Loyalty Graphics")["id"],
+                child(branch["children"], "Text and Icons")["id"],
+            ]
+            if pw
+            else [child(layers, "Text and Icons")["id"]]
+        )
+        if pw:
+            cmd("layer.moveTo", layer=live[1], target=branch["id"], position="above")
+        for item in layers:
+            if item["name"] == "BG":
+                cmd("layer.setProps", layers=[item["id"]], visible=False)
+        cmd("layer.delete.hiddenLayers")
+        cmd("layer.setProps", layers=live + [anchor], visible=False)
+        cmd("layer.mergeVisible")
+        cmd("layer.setProps", layers=live + [anchor], visible=True)
+        cmd(
+            "image.imageSize",
+            width=round(3264 * scale),
+            height=round(4440 * scale),
+            resolution=dpi,
+            resample="lanczos",
+        )
+    cmd("layer.select", layer=anchor)
     with Image.open(art) as im:
-        if im.getexif().get(274, 1) != 1:
-            raise ValueError("Bild bitte vorab in der richtigen Ausrichtung speichern.")
-        scale = max((w+8)/im.width, (h+8)/im.height)
-    cmd("layer.select", layer=child(layers, "Layer 1")["id"])
-    rpc("doc.place", path=str(art), center=[x+w/2, y+h/2],
-        scale=scale*100, fit=False, smartObject=False)
+        zoom = max((w + 8) / im.width, (h + 8) / im.height)
+    rpc(
+        "doc.place",
+        path=str(art),
+        center=[(x + w / 2) * scale, (y + h / 2) * scale],
+        scale=zoom * scale * 100,
+        fit=False,
+        smartObject=False,
+    )
+    if icon_file:
+        cmd("layer.select", layer=typ)
+        with Image.open(icon_file) as im:
+            zoom = min(sw / im.width, sh / im.height) * 0.96
+        rpc(
+            "doc.place",
+            path=str(icon_file),
+            center=[(sx + sw / 2) * scale, (sy + sh / 2) * scale],
+            scale=zoom * scale * 100,
+            fit=False,
+            smartObject=False,
+        )
 
 
-def render(card, template, art, output, layered=True, progress=lambda message: None):
+def fallback(rpc, card, art, dest, dpi, mode, progress):
+    ref = reference(card, dest)
+    window = art_window(card, ref) if art else None
+    if art and not window:
+        raise ValueError(
+            "Sonderlayout ohne sicheres Bildfenster. Für den Originaldruck die eigene Illustration abwählen."
+        )
+    progress("Originalausgabe mit gerasterter Schrift …")
+    k = dpi / 1200
+    width, height = round(3264 * k), round(4440 * k)
+    backing = dest / "Beschnitt.png"
+    Image.new("RGB", (width, height), "black").save(backing, dpi=(dpi, dpi))
+    rpc("doc.open", path=str(backing))
+    with Image.open(ref) as im:
+        zoom = max(2976 / im.width, 4152 / im.height)
+        ww, hh = im.width * zoom, im.height * zoom
+    rpc(
+        "doc.place",
+        path=str(ref),
+        center=[width / 2, height / 2],
+        scale=100 * zoom * k,
+        fit=False,
+        smartObject=False,
+    )
+    if window:
+        x, y, w, h = window
+        art = artwork(card, art, dest, mode, dpi, progress)
+        with Image.open(art) as im:
+            patch = ImageOps.fit(
+                im.convert("RGB"), (round(ww * w * k), round(hh * h * k)), Image.Resampling.LANCZOS
+            )
+            file = dest / "Illustration.png"
+            patch.save(file)
+        rpc(
+            "doc.place",
+            path=str(file),
+            center=[
+                width / 2 + (x + w / 2 - 0.5) * ww * k,
+                height / 2 + (y + h / 2 - 0.5) * hh * k,
+            ],
+            scale=100,
+            fit=False,
+            smartObject=False,
+        )
+
+
+def render(
+    card,
+    template,
+    art,
+    output,
+    layered=True,
+    progress=lambda message: None,
+    dpi=1200,
+    upscale="auto",
+    side=0,
+    folder=None,
+):
+    if dpi not in range(300, 2401) or upscale not in {"off", "auto", "4x"}:
+        raise ValueError("Auflösung oder Upscaler ungültig.")
+    card = face(card, side)
     validate(card)
-    template, art, output = (Path(p).expanduser().resolve() for p in (template, art, output))
+    template = Path(template).expanduser().resolve() if template else locate(card, folder)
+    art = Path(art).expanduser().resolve() if art else None
+    output = Path(output).expanduser().resolve()
     for file in (template, art):
-        if not file.is_file():
+        if file and not file.is_file():
             raise FileNotFoundError(f"Datei fehlt – {file}")
     if output.suffix.lower() != ".png":
         raise ValueError("Das Ausgabeziel muss eine PNG-Datei sein.")
@@ -229,21 +515,44 @@ def render(card, template, art, output, layered=True, progress=lambda message: N
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         dest = Path(temp)
-        with session(template, art, dest) as rpc:
-            progress("PhotoCraft öffnet die Vorlage …")
-            result = rpc("doc.open", path=str(template))
-            if result.get("warnings"):
-                raise RuntimeError("Importwarnung – " + str(result["warnings"]))
-            progress("Rahmen, Texte und Illustration werden gesetzt …")
-            compose(rpc, card, art)
+        if template:
+            progress("Set-Symbol und Illustration …")
+            icon_file = symbol(card, dest)
+            art = artwork(card, art, dest, upscale, dpi, progress)
+            frame = get_frame_details(card)
+            keep = {frame[k] for k in ("twins", "background", "pinlines")}
+            if card.get("_other"):
+                keep.update(["Colorless", get_frame_details(card["_other"])["twins"]])
+            try:
+                source = compact(template, dest / "frame.psd", keep)
+            except ValueError:
+                source = template
+        else:
+            source = dest / "original.png"
+        with session(source, art or source, dest) as rpc:
+            if template:
+                progress("PhotoCraft öffnet " + template.name + " …")
+                result = rpc("doc.open", path=str(source))
+                warnings = result.get("warnings", [])
+                if template.stem.lower() == "universesbeyond":
+                    warnings = [s for s in warnings if "is not installed" not in s]
+                if warnings:
+                    raise RuntimeError("Importwarnung – " + str(warnings))
+                progress(f"Rahmen, Satz und Illustration · {dpi} ppi …")
+                compose(rpc, card, art, template.stem, dpi, icon_file)
+            else:
+                fallback(rpc, card, art, dest, dpi, upscale, progress)
             for target in reversed(targets):
                 progress(f"Speichere {target.name} …")
                 result = rpc("doc.save", path=str(dest / target.name))
                 if target.suffix == ".pcraft" and result.get("warnings"):
                     raise RuntimeError(str(result["warnings"]))
         with Image.open(dest / output.name) as im:
-            if im.size != (3264, 4440):
-                raise ValueError("Unerwartete Ausgabegröße.")
+            if (
+                im.size != (round(3264 * dpi / 1200), round(4440 * dpi / 1200))
+                or abs(im.info.get("dpi", (0,))[0] - dpi) > 0.1
+            ):
+                raise ValueError("Unerwartete Ausgabegröße oder Auflösung.")
             im.verify()
         for path in targets:
             if not (dest / path.name).stat().st_size:
