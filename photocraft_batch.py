@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,7 +13,7 @@ from PIL import Image
 
 from photocraft_catalog import face, printing, resolve
 from photocraft_engine import render, session
-from photocraft_sheets import SheetWriter, geometry, SLOTS
+from photocraft_sheets import SheetWriter, geometry, SLOTS, DUPLEX_GAP, reverse_slot
 
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"}
 FORMATS = IMAGES | {".pdf", ".pcraft", ".json"}
@@ -35,6 +35,7 @@ class Options:
     templates: Path | None = None
     bleed: bool = False
     keep_unmatched: bool = False
+    duplex: bool = True
 
 
 @dataclass
@@ -153,14 +154,26 @@ class Entry:
     side: int = 0
     art: Path | None = None
     reason: str = "Fertige Karte"
+    direct: bool = False
 
 
-def restore_choices(logfile, paths, cancel):
+def modal(entry):
+    return bool(entry and entry.card and entry.card.get("layout") == "modal_dfc")
+
+
+def paired_face(entry, side):
+    if entry.side == side:
+        return entry
+    return replace(entry, side=side, art=None, direct=False)
+
+
+def restore_choices(logfile, paths, cancel, opt=None):
     """Match only this folder's files. Never open a source path supplied by a log."""
     from photocraft_catalog import HOME
 
     indexes = {p: i for i, p in enumerate(paths)}
     wanted = {}
+    direct = set()
     restored = {}
     failed = []
     for line in Path(logfile).read_text("utf-8-sig").splitlines():
@@ -168,14 +181,21 @@ def restore_choices(logfile, paths, cancel):
             continue
         row = dict(s.split(" = ", 1) for s in line.split("   |   ") if " = " in s)
         p = Path(row["Datei"])
-        if p not in indexes or p.suffix.lower() not in IMAGES:
+        if p not in indexes or p.suffix.lower() not in FORMATS:
             continue
         parts = row.get("Ausgabe", "").split(" ", 3)
         if len(parts) == 4 and "Platz" in row:
             wanted[p] = (tuple(parts[:3]), parts[3])
+            if row.get("Direkt") == "ja":
+                direct.add(p)
         elif "Prüfen" in row or row.get("Verfahren") in ("Fertige Karte", "Original beibehalten"):
             try:
-                restored[indexes[p]] = plan(p, Options(mode="ready"))
+                options = (
+                    replace(opt, mode="auto")
+                    if opt and opt.duplex and opt.mode != "ready"
+                    else Options(mode="ready")
+                )
+                restored[indexes[p]] = plan(p, options)
             except (OSError, ValueError):
                 failed.append(p.name)
     if not wanted and not restored:
@@ -213,15 +233,116 @@ def restore_choices(logfile, paths, cancel):
             )
             if name not in (card["name"], face(card, side)["name"]):
                 raise ValueError("Abweichende Ausgabe")
-            restored[indexes[p]] = Entry(p, card, side, None, "Auswahl aus Protokoll")
+            restored[indexes[p]] = Entry(
+                p, card, side, None, "Auswahl aus Protokoll", direct=p in direct
+            )
         except Exception:
             failed.append(p.name)
     return restored, failed
 
 
+def match_modal_print(path, cards, side):
+    """Distinguish reprints of the same art by comparing the parts that differ."""
+    import io
+    from photocraft_catalog import fetch, np
+
+    art = face(cards[0], side).get("illustration_id")
+    candidates = [c for c in cards if face(c, side).get("illustration_id") == art]
+    if not art or not 2 <= len(candidates) <= 8:
+        return None
+
+    def thumbnail(source):
+        with Image.open(source) as image:
+            image.draft("RGB", (840, 1170))
+            return np.asarray(image.convert("RGB").resize((420, 585)), dtype=np.int16)[5:-5, 5:-5]
+
+    try:
+        sample = thumbnail(path)
+        refs = [
+            thumbnail(io.BytesIO(fetch(face(c, side)["image_uris"]["normal"], "jpg", 30 * 86400)))
+            for c in candidates
+        ]
+    except (ValueError, OSError, KeyError):
+        return None
+    scores = [np.abs(sample - ref).mean() for ref in refs]
+    for i, ref in enumerate(refs):
+        if scores[i] > 10:
+            continue
+        for other in refs:
+            if other is ref:
+                continue
+            mask = np.max(np.abs(ref - other), axis=2) > 70
+            if (
+                mask.sum() < 32
+                or np.abs(sample[mask] - ref[mask]).mean() > 18
+                or np.abs(sample[mask] - other[mask]).mean() < 45
+            ):
+                break
+        else:
+            return candidates[i]
+    return None
+
+
+def detect_pair(p, opt):
+    """Only override a ready image's placement when we can identify its printing."""
+    from photocraft_catalog import INDEX, index, recognize
+
+    match = EXPORTED.fullmatch(p.stem)
+    try:
+        if match:
+            # Don't query the service for ordinary exported PNGs when a
+            # local face index can rule out a double-sided printing.
+            if INDEX.is_file() and match[3] == "en":
+                data = index()
+                candidates = (
+                    (data["names"] == match[4])
+                    & (data["sets"] == match[1])
+                    & (data["numbers"] == match[2])
+                )
+                possible = data["scryfall_ids"][candidates]
+                if len(possible) and not any(
+                    data["faces"][data["scryfall_ids"] == uid].any() for uid in possible
+                ):
+                    return Entry(p)
+            c = printing(*match.groups()[:3])
+            back = (c.get("card_faces") or [{}])[-1]
+            side = int(
+                match[4].casefold()
+                in {str(back.get(k, "")).casefold() for k in ("name", "printed_name")}
+            )
+        else:
+            if not INDEX.is_file() and not re.search(r"\[\w+\]\s*\{[^}]+\}", p.stem):
+                return Entry(p)
+            if not re.search(r"\[\w+\]\s*\{[^}]+\}", p.stem):
+                uid, _, _ = recognize(p)
+                data = index()
+                if not data["faces"][data["scryfall_ids"] == uid].any():
+                    return Entry(p)
+            cards, side, note = resolve("", p, opt.lang)
+            c = cards[0]
+            if c.get("layout") == "modal_dfc" and note not in (
+                "Artwork zugeordnet",
+                "Ausgabe aus dem Dateinamen",
+            ):
+                c = match_modal_print(p, cards, side)
+                if c is None:
+                    return Entry(p, reason="MDFC · Ausgabe prüfen")
+        if c.get("layout") == "modal_dfc":
+            return Entry(p, c, side, reason="MDFC · Original", direct=True)
+    except (ValueError, OSError, KeyError, IndexError):
+        pass
+    return Entry(p)
+
+
 def plan(p, opt):
     ext = p.suffix.lower()
     if ext in (".pdf", ".pcraft"):
+        if (
+            opt.mode != "ready"
+            and opt.duplex
+            and (EXPORTED.fullmatch(p.stem) or re.search(r"\[\w+\]\s*\{[^}]+\}", p.stem))
+        ):
+            return detect_pair(p, opt)
         return Entry(p, reason=ext[1:].upper())
     art = None
     side = 0
@@ -245,7 +366,7 @@ def plan(p, opt):
         if opt.mode == "ready" or (opt.mode == "auto" and ready):
             if not ready:
                 raise ValueError("Keine fertige Karte im Format 63 × 88 mm.")
-            return Entry(p)
+            return detect_pair(p, opt) if opt.mode == "auto" and opt.duplex else Entry(p)
         match = EXPORTED.fullmatch(p.stem)
         if match:
             code, num, lang, name = match.groups()
@@ -263,12 +384,23 @@ def plan(p, opt):
                 if ready and opt.keep_unmatched:
                     return Entry(p, reason="Original beibehalten")
                 raise
+            if (
+                ready
+                and opt.duplex
+                and cards[0].get("layout") == "modal_dfc"
+                and reason.startswith("Gleiches Artwork")
+            ):
+                matched = match_modal_print(p, cards, side)
+                if matched:
+                    return Entry(p, matched, side, reason="MDFC · Druckbild abgeglichen")
             if reason not in (
                 "Artwork zugeordnet",
                 "Ausgabe aus dem Dateinamen",
                 "Eindeutiger Druck",
             ):
                 if ready and opt.keep_unmatched:
+                    if opt.duplex and cards[0].get("layout") == "modal_dfc":
+                        return Entry(p, reason="MDFC · Ausgabe prüfen")
                     return Entry(p, reason="Original beibehalten")
                 raise ValueError(f"{reason}. Bitte das Motiv mit [SET] {{Nummer}} kennzeichnen.")
             card = cards[0]
@@ -286,7 +418,7 @@ def plan(p, opt):
 
 
 def prepare(entry, index, out, opt, progress, record, check, parts):
-    if not entry.card:
+    if not entry.card or entry.direct:
         source = export_ready(entry.path, index, out, progress, record, parts)
         if entry.reason == "Original beibehalten":
             record["Verfahren"] = entry.reason
@@ -320,6 +452,66 @@ def prepare(entry, index, out, opt, progress, record, check, parts):
     )[0]
 
 
+def add_face(writer, entry, index, out, opt, progress, record, check):
+    parts = (writer.directory / f"{index}-base.png", writer.directory / f"{index}-type.pdf")
+    source = prepare(entry, index, out, opt, progress, record, check, parts)
+    if source != entry.path:
+        record["Export"] = source.name
+    progress("A4 aufbereiten …")
+    if parts[1].exists():
+        ppi = writer.append(*parts)
+        parts[0].unlink()
+        return ppi
+    return writer.append(source)
+
+
+def add_pair(fronts, backs, entry, index, out, opt, progress, record, check):
+    faces = entry.card.get("card_faces") or []
+    if len(faces) != 2 or not all(f.get("image_uris") for f in faces):
+        raise ValueError("MDFC benötigt zwei vollständige Druckseiten.")
+    pos = len(fronts.items)
+    back_record = {}
+    try:
+        for side, writer, row in [(0, fronts, record), (1, backs, back_record)]:
+            check()
+            progress("MDFC · " + ("Rückseite" if side else "Vorderseite"))
+            folder = out / ("Rueckseiten" if side else "Vorderseiten")
+            folder.mkdir(exist_ok=True, parents=True)
+            selected = paired_face(entry, side)
+            add_face(
+                writer,
+                selected,
+                index,
+                folder,
+                replace(opt, bleed=True) if side else opt,
+                progress,
+                row,
+                check,
+            )
+            if "Export" in row:
+                row["Export"] = str(Path(folder.name) / row["Export"])
+    except Exception:
+        # A failed second face must never displace later pairs.
+        for writer in (fronts, backs):
+            while len(writer.items) > pos:
+                spool, _ = writer.items.pop()
+                writer.overlays.pop(spool, None)
+        raise
+    record["Rückseite"] = back_record.get("Ausgabe", faces[1]["name"])
+    if entry.direct:
+        record["Ausgabe"] = (
+            " ".join(str(entry.card[k]) for k in ("set", "collector_number", "lang"))
+            + " "
+            + faces[entry.side]["name"]
+        )
+        record["Direkt"] = "ja"
+    if "Export" in back_record:
+        record["Export Rückseite"] = back_record["Export"]
+    record["Platz"] = (
+        f"MDFC {pos // SLOTS + 1} · Platz {pos % SLOTS + 1} ↔ {reverse_slot(pos % SLOTS) + 1}"
+    )
+
+
 def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
     """notify(index, message) is called from the worker. Index -1 means the PDF phase."""
     if opt.mode not in {"auto", "ready", "render"} or not paths:
@@ -341,6 +533,12 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
         try:
             with TemporaryDirectory(dir=job.folder) as temp:
                 sheet = SheetWriter(temp, vinyl=opt.vinyl, check=check, gap=opt.gap)
+                fronts, backs = [
+                    SheetWriter(Path(temp) / name, vinyl=opt.vinyl, check=check, gap=DUPLEX_GAP)
+                    for name in ("front", "back")
+                ]
+                for writer in (fronts, backs):
+                    writer.directory.mkdir()
                 for i, path in enumerate(paths):
                     check()
                     p = path.path if isinstance(path, Entry) else Path(path)
@@ -365,20 +563,18 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
                     progress("Prüfen …")
                     try:
                         entry = path if isinstance(path, Entry) else plan(p, opt)
-                        parts = (Path(temp) / f"{i}-base.png", Path(temp) / f"{i}-type.pdf")
-                        source = prepare(entry, i + 1, out, opt, progress, record, check, parts)
-                        if source != p:
-                            record["Export"] = source.name
-                        progress("A4 aufbereiten …")
-                        if parts[1].exists():
-                            ppi = sheet.append(*parts)
-                            parts[0].unlink()
+                        if opt.duplex and entry.reason == "MDFC · Ausgabe prüfen":
+                            raise ValueError(
+                                "MDFC mit mehreren Drucken. Vor dem Wenden die Ausgabe wählen."
+                            )
+                        if opt.duplex and modal(entry):
+                            add_pair(fronts, backs, entry, i + 1, out, opt, progress, record, check)
                         else:
-                            ppi = sheet.append(source)
-                        pos = len(sheet.items) - 1
-                        record["Platz"] = f"Bogen {pos // SLOTS + 1} · Platz {pos % SLOTS + 1}"
-                        if ppi:
-                            record["Platz"] += f" · {ppi} ppi"
+                            ppi = add_face(sheet, entry, i + 1, out, opt, progress, record, check)
+                            pos = len(sheet.items) - 1
+                            record["Platz"] = f"Bogen {pos // SLOTS + 1} · Platz {pos % SLOTS + 1}"
+                            if ppi:
+                                record["Platz"] += f" · {ppi} ppi"
                         status = record["Platz"]
                         if record["Verfahren"] == "Original beibehalten":
                             status = "Original · " + status
@@ -410,6 +606,21 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
                     sheet.save(pdf, sheet.items[start : start + step])
                     job.pdfs.append(pdf)
                     print(name, file=log)
+                if fronts.items:
+                    print(
+                        "MDFC · A4 hoch · 100 % · ungerade Seiten vorn, gerade hinten · an langer Kante wenden, oben bleibt oben · 4 mm Abstand, hinten 2 mm Reserve · vorn schneiden",
+                        file=log,
+                    )
+                    step = SLOTS if opt.split else len(fronts.items)
+                    for start in range(0, len(fronts.items), step):
+                        name = f"MDFC-{start // SLOTS + 1:03}.pdf" if opt.split else "MDFC-A4.pdf"
+                        notify(-1, name + " schreiben …")
+                        pdf = job.folder / name
+                        fronts.save(
+                            pdf, fronts.items[start : start + step], reverse=backs, first=start
+                        )
+                        job.pdfs.append(pdf)
+                        print(name, file=log)
         except Stopped:
             job.stopped = True
             print("Abgebrochen. Nur die oben genannten PDFs wurden fertiggestellt.", file=log)

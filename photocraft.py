@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.4.1. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.5.0. German desktop and command line."""
 
 import argparse
 import io
@@ -52,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("Proxyshop  /  PhotoCraft  0.4.1")
+        root.title("ProxyCraft  /  Einzelkarte  0.5.0")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -129,8 +129,8 @@ class Studio:
             return w
 
         head = row()
-        caption(head, "Proxyshop", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.4.1", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
+        caption(head, "   /   PhotoCraft   0.5.0", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -255,7 +255,20 @@ class Studio:
     def batch(self):
         from photocraft_batch_ui import BatchWindow
 
-        BatchWindow(self)
+        if hasattr(self, "workspace") and self.workspace.win.winfo_exists():
+            self.root.withdraw()
+            w = self.workspace
+            changed = w.lang != self.lang.get()
+            w.lang = self.lang.get()
+            w.up.current(self.up.current())
+            w.dpi.set(self.dpi.get())
+            w.win.deiconify()
+            w.win.grab_set()
+            w.startup = False
+            if changed:
+                w.refresh(keep=True)
+        else:
+            self.workspace = BatchWindow(self)
 
     def demo(self):
         card = json.loads((ROOT / "photocraft_demo.json").read_text("utf8"))
@@ -625,9 +638,13 @@ class Studio:
             self.show(im)
 
 
-def gui(template, folder):
+def gui(template, folder, source=None, selection=None):
     root = tk.Tk()
-    Studio(root, folder, template)
+    from photocraft_batch_ui import BatchWindow
+
+    app = Studio(root, folder, template)
+    if template is None:
+        app.workspace = BatchWindow(app, startup=True, source=source, selection=selection)
     root.mainloop()
 
 
@@ -635,6 +652,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--template", type=Path)
     parser.add_argument("--folder", type=Path, default=ROOT / "out")
+    parser.add_argument("--source", type=Path, help="Kartenordner im A4-Fenster")
+    parser.add_argument("--selection", type=Path, help="Protokoll für die Editionsauswahl")
     parser.add_argument("--card", type=Path)
     parser.add_argument("--name")
     parser.add_argument("--art", type=Path)
@@ -645,7 +664,7 @@ def main():
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
     if not any((args.card, args.name, args.art, args.out)):
-        gui(args.template, args.folder)
+        gui(args.template, args.folder, args.source, args.selection)
         return
     if not args.out:
         parser.error("--out fehlt")

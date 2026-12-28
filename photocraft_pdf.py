@@ -3,8 +3,7 @@
 import io
 from functools import lru_cache
 
-from PIL import Image
-from photocraft_catalog import ROOT, cv2, np
+from photocraft_catalog import ROOT
 from photocraft_sheets import DiskImage, MM, Name, encode_image
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import DecodedStreamObject, DictionaryObject, RectangleObject
@@ -54,9 +53,12 @@ def visible(layers):
             yield layer
 
 
-def layout(cmd, layer):
+def is_symbol(style):
+    return style["font_family"].lower() in {"mana", "proxyglyph"}
+
+
+def layout(cmd, layer, data):
     """Validate a complete layer before hiding any of its source pixels."""
-    data = cmd("type.info", layer=layer["id"])
     a, b, c, d, x, y = data["transform"]
     if abs(b) + abs(c) > 0.0001 or min(a, d) <= 0 or data["orientation"] != "Horizontal":
         raise ValueError("gedrehte Schrift")
@@ -71,6 +73,8 @@ def layout(cmd, layer):
             style = run["style"]
             string = data["text"][lo:hi].rstrip("\r\n")
             if not string.strip():
+                continue
+            if is_symbol(style):
                 continue
             font = typeface(style)
             faces = []
@@ -136,47 +140,6 @@ def write_span(canvas, font, string, xs, baseline, sx, sy, rgb):
         offset += len(encoded)
 
 
-def trace_symbol(canvas, file, bounds):
-    """Trace the final, cropped rarity emblem, including cut-outs and keylines."""
-    with Image.open(file) as im:
-        src = np.asarray(im.convert("RGBA"))
-    x, y, w, h = bounds
-    height, width = src.shape[:2]
-    opaque = src[:, :, 3] >= 128
-    if not opaque.any():
-        return False
-    rgb = src[:, :, :3]
-    # The silhouette goes underneath all inks so adjacent shapes share no
-    # unpainted hairlines. Keep tiny antialiasing fringes out of the palette.
-    palette, counts = np.unique(rgb[opaque].reshape(-1, 3), axis=0, return_counts=True)
-    colors = palette[counts.argsort()[::-1][:12]]
-
-    def paint(mask, color):
-        outlines, _ = cv2.findContours(
-            mask.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
-        )
-        path = canvas.beginPath()
-        for outline in outlines:
-            if len(outline) < 3:
-                continue
-            for i, (px, py) in enumerate(cv2.approxPolyDP(outline, 0.65, True)[:, 0]):
-                point = x + w * (px + 0.5) / width, y + h * (py + 0.5) / height
-                (path.lineTo if i else path.moveTo)(*point)
-            path.close()
-        canvas.setFillColorRGB(*(color / 255))
-        canvas.drawPath(path, fill=1, stroke=0, fillMode=0)
-
-    # Do not posterize a continuous-tone symbol.
-    if sum(sorted(counts, reverse=True)[:12]) < 0.8 * opaque.sum():
-        return False
-    paint(opaque, colors[0])
-    for color in colors[1:]:
-        mask = opaque & np.all(rgb == color, axis=2)
-        if mask.sum() > 0.001 * opaque.sum():
-            paint(mask, color)
-    return True
-
-
 def capture(rpc, dest, icon, progress):
     """Run after saving the project and PNG. Only the private session is changed."""
     doc = rpc("doc.inspect")
@@ -192,23 +155,37 @@ def capture(rpc, dest, icon, progress):
     texts = 0
     skipped = []
     for layer in reversed(list(visible(doc["layers"]))):
-        if layer["kind"] == "Type":
-            try:
-                spans = layout(cmd, layer)
-            except ValueError as exc:
-                skipped.append(f"{layer['name']} ({exc})")
-                continue
-            if not spans:
-                continue
-            for span in spans:
-                write_span(canvas, *span)
-            texts += 1
-        elif icon and layer["name"] == icon.stem:
-            if not trace_symbol(canvas, icon, layer["bounds"]):
-                continue
-        else:
+        # Keep the rendered emblem (gradients, cut-outs, keylines) and the
+        # complete mana cost, including the PSD layer effect, in the base.
+        if layer["kind"] != "Type" or layer["name"] == "Mana Cost":
             continue
-        hidden.append(layer["id"])
+        info = cmd("type.info", layer=layer["id"])
+        runs = info["runs"]
+        if runs and all(is_symbol(r["style"]) for r in runs):
+            continue
+        try:
+            spans = layout(cmd, layer, info)
+        except ValueError as exc:
+            skipped.append(f"{layer['name']} ({exc})")
+            continue
+        if not spans:
+            continue
+        if any(is_symbol(r["style"]) for r in runs):
+            # Preserve inline mana at the original advances. Changing alpha
+            # only, after reading all carets, keeps the paragraph layout intact.
+            for run in runs:
+                if not is_symbol(run["style"]) and run["end"] > run["start"]:
+                    cmd(
+                        "type.setStyle",
+                        layer=layer["id"],
+                        range=[run["start"], run["end"]],
+                        color=[0, 0, 0, 0],
+                    )
+        else:
+            hidden.append(layer["id"])
+        for span in spans:
+            write_span(canvas, *span)
+        texts += 1
     canvas.showPage()
     canvas.save()
     if skipped:

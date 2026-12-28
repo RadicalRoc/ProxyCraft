@@ -116,6 +116,45 @@ class HybridTests(unittest.TestCase):
         self.assertEqual([p.extract_text().count("Sol Ring") for p in reader.pages], [9, 1])
         self.assertIn(b"0.075 w", reader.pages[0].get_contents().get_data())
 
+    def test_mana_cost_and_set_art_stay_in_background(self):
+        def rpc(method, **kw):
+            result = self.rpc(method, **kw)
+            if method == "doc.inspect":
+                result["layers"].extend(
+                    [
+                        dict(kind=kind, id=i, name=name, visible=True, opacity=1)
+                        for i, kind, name in [(3, "Type", "Mana Cost"), (4, "Pixel", "FRC-U")]
+                    ]
+                )
+            return result
+
+        capture(rpc, self.root, self.root / "FRC-U.png", lambda _: None)
+        self.assertEqual(self.hidden, [1])
+
+    def test_inline_keeps_native_glyph_and_prints_words_once(self):
+        cleared = []
+
+        def rpc(method, **kw):
+            if kw.get("command") == "type.setStyle":
+                self.assertEqual(kw["params"]["color"], [0, 0, 0, 0])
+                cleared.append(kw["params"]["range"])
+                return
+            result = self.rpc(method, **kw)
+            if kw.get("command") == "type.info":
+                result["text"] = "o1  Ring"
+                result["runs"] = [
+                    dict(start=0, end=2, style=dict(self.style, font_family="Proxyglyph")),
+                    dict(start=2, end=8, style=self.style),
+                ]
+            return result
+
+        bg, overlay = capture(rpc, self.root, None, lambda _: None)
+        self.assertEqual(self.hidden, [])
+        self.assertEqual(cleared, [[2, 8]])
+        pdf = self.root / "mixed.pdf"
+        save_card(pdf, bg, overlay)
+        self.assertEqual(card_pdf(pdf).extract_text().strip(), "Ring")
+
     def test_unknown_font_stays_in_background(self):
         self.style["font_family"] = "Unknown"
         messages = []

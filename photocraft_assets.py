@@ -8,7 +8,7 @@ from pathlib import Path
 from photocraft_catalog import SETTINGS, api, cv2, fetch, np
 
 import resvg_py
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 UPSCALE_MODES = {
     "auto": "Upscayl · Auto 2×",
@@ -42,17 +42,45 @@ def symbol(card, dest):
         raise ValueError("Set-Symbol ist leer.")
     icon = icon.crop(icon.getbbox())
     if not path.is_file():
-        # A plain set silhouette gets a light keyline and rarity fill.
-        icon = ImageOps.expand(icon, border=24)
-        alpha = icon.getchannel("A")
-        fill = {"R": "#c89e4a", "M": "#da5a25", "U": "#abb9bf", "T": "#9061a1"}.get(
-            letter, "#171717"
-        )
-        icon = Image.new("RGBA", icon.size, (255, 255, 255, 0))
-        icon.putalpha(alpha.filter(ImageFilter.MaxFilter(19)))
-        icon.paste("#101010", mask=alpha)
-        if letter != "C":
-            icon.paste(fill, mask=alpha.filter(ImageFilter.MinFilter(23)))
+        # Scryfall supplies a monochrome silhouette. At print size an
+        # inward stroke erases fine details, so build the keyline outwards.
+        radius = max(1, round(min(icon.size) * 0.031))
+        alpha = np.asarray(ImageOps.expand(icon.getchannel("A"), border=radius * 2))
+
+        def stroke(mask, r):
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+            return cv2.dilate(mask, k)
+
+        black = stroke(alpha, radius)
+        fill = alpha
+        if code in {"msh", "msc"} and letter != "C":
+            # The comic-book logos have black ink inside metallic panels.
+            # Only the enclosed pages get foil. Keep the M and panel bars dark.
+            outside = (alpha < 128).astype(np.uint8)
+            cv2.floodFill(outside, None, (0, 0), 2)
+            inside = (outside == 1).astype(np.uint8) * 255
+            if inside.any():
+                black = stroke(np.maximum(inside, alpha), max(1, radius // 3))
+                fill = inside
+        ink = Image.fromarray(fill)
+        icon = Image.new("RGBA", ink.size, "white")
+        icon.putalpha(Image.fromarray(stroke(black, max(1, radius // 2))))
+        icon.paste("#161417", mask=Image.fromarray(black))
+        tones = {
+            "R": ("#927042", "#ffedaa", "#b68b47"),
+            "M": ("#ae3520", "#ffae43", "#cb4924"),
+            "U": ("#526775", "#f1fbff", "#6d8896"),
+            "T": ("#563f69", "#d4b8db", "#795483"),
+        }
+        if letter in tones:
+            from PIL import ImageColor
+
+            stops = np.array([ImageColor.getrgb(c) for c in tones[letter]])
+            ramp = np.linspace(0, 2, ink.width)
+            rgb = np.stack([np.interp(ramp, [0, 1, 2], v) for v in stops.T], axis=-1)
+            metal = Image.fromarray(rgb[None].astype(np.uint8)).resize(ink.size)
+            icon.paste(metal, mask=ink)
+        icon = icon.crop(icon.getbbox())
     file = dest / (code.upper() + "-" + letter + ".png")
     icon.save(file)
     return file

@@ -16,7 +16,9 @@ from PIL import Image, ImageOps, ImageTk
 
 from photocraft_batch import EXPORTED, Entry, Options, plan, run, scan, restore_choices, Stopped
 from photocraft_catalog import face, fetch, resolve, search
-from photocraft_sheets import cuts, slot
+from photocraft_sheets import cuts, slot, reverse_slot, DUPLEX_GAP
+from photocraft_batch import modal, paired_face
+from photocraft_assets import UPSCALE_MODES
 
 INK = "#142537"
 TEAL = "#126f66"
@@ -55,7 +57,7 @@ def text(parent, value="", size=10, bold=False, fg=INK, **kw):
 def small(entry):
     """Preview card faces, never PhotoCraft renders. PNGs with bleed show the trim box."""
     p = entry.path
-    if entry.card:
+    if entry.card and not entry.direct:
         urls = face(entry.card, entry.side).get("image_uris", {})
         url = urls.get("normal") or urls.get("small") or urls.get("png")
         if not url:
@@ -111,7 +113,7 @@ class Editions:
         self.cards = []
         top = tk.Frame(w, bg=PAPER)
         top.pack(fill="x")
-        text(top, f"Platz {index % 9 + 1}     ", 12, True).pack(side="left")
+        text(top, f"Karte {index + 1}     ", 12, True).pack(side="left")
         self.name = ttk.Entry(top, width=32)
         self.name.pack(side="left", ipady=4)
         self.name.bind("<Return>", lambda _: self.find())
@@ -255,15 +257,17 @@ class Editions:
     def apply(self):
         self.parent.entries.pop(self.index, None)
         self.parent.images.pop(self.index, None)
+        self.parent.back_images.pop(self.index, None)
+        self.parent.errors.pop(self.index, None)
         self.close()
-        self.parent.show(self.parent.page)
+        self.parent.go_to(self.index)
 
 
 class BatchWindow:
-    def __init__(self, app):
+    def __init__(self, app, startup=False, source=None, selection=None):
         self.app = app
         self.lang = app.lang.get()
-        self.source = app.folder
+        self.source = source or app.folder
         self.target = next(
             app.folder.parent.glob("03*Druckfertige PDFs"), app.folder / "Druckboegen"
         )
@@ -277,140 +281,247 @@ class BatchWindow:
         self.images = {}
         self.errors = {}
         self.controls = []
-        win = self.win = tk.Toplevel(app.root, bg=INK)
-        win.title("Proxyshop  /  Ordner & A4")
-        win.transient(app.root)
-        win.grab_set()
+        self.pages = [("Bogen", [])]
+        self.generation = 0
+        self.back_images = {}
+        self.all_rows = []
+        self.startup = startup
+        self.win = win = tk.Toplevel(app.root, bg=INK)
+        win.title("ProxyCraft   ·   Druckbögen   /   0.5.0")
+        win.minsize(1000, 680)
+        win.geometry(
+            f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
+        )
         win.protocol("WM_DELETE_WINDOW", self.close)
-        win.minsize(910, 670)
-        left = tk.Frame(win, bg=PAPER, padx=18, pady=10)
-        left.pack(side="left", fill="both", expand=True)
-        right = tk.Frame(win, bg=INK, padx=14, pady=10)
+        app.root.withdraw()
+        win.grab_set()
+        header = tk.Frame(win, bg=INK, padx=19, pady=10)
+        header.pack(fill="x")
+        text(header, "ProxyCraft", 17, True, "white").pack(side="left")
+        text(header, "   /   Druckbögen", 12, False, "#9fbdc6").pack(side="left")
+        button(header, "Einzelkarte  ↗", self.single).pack(side="right")
+        self.jump = button(header, "MDFC", self.jump_sheet)
+        self.jump.pack(side="right", padx=8)
+        text(header, "PhotoCraft    0.5.0", 9, False, "#aac8cf").pack(side="right", padx=18)
+        footer = tk.Frame(win, bg="white", padx=16, pady=10)
+        footer.pack(side="bottom", fill="x")
+        self.bar = ttk.Progressbar(win)
+        self.bar.pack(side="bottom", fill="x")
+        self.start_button = button(footer, "Druck-PDF erstellen", self.start, True)
+        self.start_button.pack(side="right")
+        self.stop_button = button(footer, "Stopp", self.stop)
+        self.stop_button.pack(side="right", padx=5)
+        self.folder_button = button(footer, "Ergebnis", lambda: os.startfile(self.job.folder))
+        self.folder_button.pack(side="right")
+        self.pdf_button = button(footer, "PDF öffnen", self.open_sheet)
+        self.pdf_button.pack(side="right", padx=5)
+        self.status = text(footer, "", 10, True, width=1)
+        self.status.pack(fill="x", expand=True, side="left")
+        left = tk.Frame(win, bg="white", width=310)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        right = tk.Frame(win, bg=PAPER, width=278)
         right.pack(side="right", fill="y")
+        right.pack_propagate(False)
+        center = tk.Frame(win, bg="#203343", padx=16, pady=10)
+        center.pack(expand=True, fill="both")
 
-        def row():
-            r = tk.Frame(left, bg=PAPER)
-            r.pack(fill="x", pady=3)
+        def row(parent, pad=3):
+            r = tk.Frame(parent, bg=parent["bg"])
+            r.pack(fill="x", padx=15, pady=pad)
             return r
 
-        def control(w):
-            w.pack(side="left")
+        def control(w, **kw):
+            w.pack(**(kw or {"fill": "x"}))
             self.controls.append((w, str(w.cget("state"))))
             return w
 
-        def toggle(r, label, default, cmd=None):
+        def toggle(parent, title, default, cmd=None):
             v = tk.BooleanVar(value=default)
             control(
                 tk.Checkbutton(
-                    r, text=label, variable=v, bg=PAPER, fg=INK, command=cmd, activebackground=PAPER
+                    parent,
+                    text=title,
+                    variable=v,
+                    bg=parent["bg"],
+                    anchor="w",
+                    fg=INK,
+                    command=cmd,
+                    activebackground=parent["bg"],
+                    bd=0,
+                    highlightthickness=0,
+                    cursor="hand2",
                 )
             )
             return v
 
-        text(row(), "Ordner & A4", 17, True).pack(side="left")
-        r = row()
-        control(button(r, "Kartenordner …", lambda: self.pick(True), True))
-        self.recursive = toggle(r, "Unterordner", False, self.refresh)
-        control(button(r, "Neu laden", self.refresh))
-        self.input = text(row(), "", 9, fg=TEAL, width=55)
+        def section(parent, title):
+            text(row(parent, (13, 3)), title, 11, True, TEAL).pack(side="left")
+
+        section(left, "Karten")
+        r = row(left)
+        control(
+            button(r, "Ordner wählen …", lambda: self.pick(True), True),
+            side="left",
+            fill="x",
+            expand=True,
+        )
+        control(button(r, "Neu laden", self.refresh), side="right", padx=(5, 0))
+        self.input = text(row(left), "", 9, fg=TEAL, width=1)
         self.input.pack(fill="x")
-        r = row()
+        self.recursive = toggle(row(left, 0), "Unterordner einbeziehen", False, self.refresh)
+        control(button(row(left), "Editionen aus Protokoll laden …", self.restore))
+        self.filter = tk.StringVar()
+        r = row(left, 6)
+        text(r, "Suche", 9, True).pack(side="left", padx=(0, 8))
+        field = ttk.Entry(r, textvariable=self.filter)
+        field.pack(fill="x", expand=True, ipady=3)
+        self.filter.trace_add("write", lambda *_: self.filter_rows())
+        self.detail = text(left, "", 9, fg=TEAL, width=1, wraplength=275, height=3, justify="left")
+        self.detail.pack(side="bottom", fill="x", padx=13, pady=5)
+        holder = tk.Frame(left, bg="white")
+        holder.pack(fill="both", expand=True, padx=9)
+        style = ttk.Style(win)
+        style.configure(
+            "Cards.Treeview",
+            rowheight=30,
+            borderwidth=0,
+            background="white",
+            foreground=INK,
+            fieldbackground="white",
+            font=("Segoe UI", 9),
+        )
+        style.configure(
+            "Cards.Treeview.Heading",
+            background="#eaf1f2",
+            font=("Segoe UI", 9, "bold"),
+            foreground=INK,
+            relief="flat",
+        )
+        style.map(
+            "Cards.Treeview", background=[("selected", TEAL)], foreground=[("selected", "white")]
+        )
+        self.table = ttk.Treeview(
+            holder,
+            show="headings",
+            columns=("name", "state"),
+            height=7,
+            selectmode="browse",
+            style="Cards.Treeview",
+        )
+        for key, title, width in [("name", "Karte", 154), ("state", "Ausgabe", 115)]:
+            self.table.heading(key, text=title, anchor="w")
+            self.table.column(key, width=width, minwidth=60)
+        self.table.tag_configure("review", foreground="#ac4523")
+        self.table.tag_configure("chosen", foreground=TEAL)
+        scroll = ttk.Scrollbar(holder, orient="vertical", command=self.table.yview)
+        self.table.configure(yscrollcommand=scroll.set)
+        self.table.pack(side="left", expand=True, fill="both")
+        scroll.pack(side="right", fill="y")
+        self.table.bind("<Double-1>", self.open_selected)
+        self.table.bind("<Return>", self.open_selected)
+        self.table.bind("<<TreeviewSelect>>", self.select)
+        section(right, "Drucklayout")
+        text(row(right), "DIN A4    /    63 × 88 mm    /    100 %", 9).pack(side="left")
+        r = row(right)
+        text(r, "Abstand", 10, True).pack(side="left")
+        self.mm = text(r, "0,0 mm", 10, True, TEAL)
+        self.mm.pack(side="right")
+
+        def slider(parent, low, high, step, cmd):
+            return control(
+                tk.Scale(
+                    parent,
+                    from_=low,
+                    to=high,
+                    resolution=step,
+                    orient="horizontal",
+                    showvalue=False,
+                    highlightthickness=0,
+                    bd=0,
+                    bg=PAPER,
+                    troughcolor="#c5dbd9",
+                    command=cmd,
+                )
+            )
+
+        self.gap = slider(row(right), 0, 4, 0.1, lambda _: self.draw())
+        self.duplex = toggle(
+            row(right, 0), "MDFC separat & beidseitig", True, lambda: self.refresh(keep=True)
+        )
+        text(
+            row(right),
+            "Lange Kante wenden · oben bleibt oben\n4 mm Abstand · hinten 2 mm Reserve",
+            9,
+            fg="#456070",
+            justify="left",
+        ).pack(anchor="w")
+        self.split = toggle(row(right, 0), "PDF je Bogen oder Wendepaar", False)
+        section(right, "Rendering")
         self.mode = control(
             ttk.Combobox(
-                r,
+                row(right),
                 state="readonly",
-                width=31,
-                values=[
-                    "Automatik · Karten und Motive",
-                    "Fertige Karten direkt platzieren",
-                    "Karten neu rendern",
-                ],
+                values=["Automatik", "Fertige Karten platzieren", "Karten neu rendern"],
             )
         )
         self.mode.current(0)
         self.mode.bind("<<ComboboxSelected>>", lambda _: self.refresh(keep=True))
-        self.layered = toggle(r, ".pcraft", True)
-        text(
-            row(),
-            f"Hybrid-PDF · {app.dpi.get()} ppi   ·   {self.lang.upper()}   ·   {app.up.get()}",
-            9,
-        ).pack(side="left")
-        r = row()
-        text(r, "Zwischenraum", 10, True).pack(side="left")
-        self.gap = control(
-            tk.Scale(
-                r,
-                from_=0,
-                to=4,
-                resolution=0.1,
-                orient="horizontal",
-                showvalue=False,
-                length=205,
-                highlightthickness=0,
-                bg=PAPER,
-                troughcolor="#c5dbd9",
-                command=lambda _: self.draw(),
-            )
+        r = row(right)
+        text(r, "Auflösung", 10, True).pack(side="left")
+        self.res = text(r, f"{app.dpi.get()} ppi", 10, True, TEAL)
+        self.res.pack(side="right")
+        self.dpi = slider(row(right), 300, 2400, 50, lambda x: self.res.configure(text=f"{x} ppi"))
+        self.dpi.set(app.dpi.get())
+        self.up = control(
+            ttk.Combobox(row(right), state="readonly", values=list(UPSCALE_MODES.values()))
         )
-        self.mm = text(r, "0,0 mm", 10, True, TEAL)
-        self.mm.pack(side="left", padx=5)
-        r = row()
-        self.vinyl = toggle(r, "Vinyl · Cyan/Blau sanfter", True)
-        self.split = toggle(r, "PDF je Bogen", False)
-        r = row()
-        control(button(r, "Zielordner …", lambda: self.pick(False)))
-        control(button(r, "Auswahl laden …", self.restore))
-        self.output = text(r, self.target.name, 9, width=21)
-        self.output.pack(side="left", padx=6)
-        self.table = ttk.Treeview(
-            left, show="headings", columns=("name", "state"), height=7, selectmode="browse"
-        )
-        for key, title, width in [("name", "Datei", 212), ("state", "Status", 201)]:
-            self.table.heading(key, text=title)
-            self.table.column(key, width=width, minwidth=60)
-        self.table.tag_configure("review", foreground="#9a3a1c")
-        self.table.tag_configure("chosen", foreground=TEAL)
-        scroll = ttk.Scrollbar(left, orient="vertical", command=self.table.yview)
-        self.table.configure(yscrollcommand=scroll.set)
-        holder = row()
-        self.table.pack(in_=holder, side="left", expand=True, fill="both")
-        scroll.pack(in_=holder, side="right", fill="y")
-        self.table.bind("<Double-1>", self.open_selected)
-        self.table.bind("<Return>", self.open_selected)
-        self.table.bind("<<TreeviewSelect>>", self.select)
-        self.detail = text(
-            row(), "", 9, fg=TEAL, width=55, wraplength=412, height=2, justify="left"
-        )
-        self.detail.pack(fill="x")
-        self.bar = ttk.Progressbar(row())
-        self.bar.pack(fill="x")
-        self.status = text(row(), "", 10, True, width=48)
-        self.status.pack(fill="x")
-        r = row()
-        self.start_button = button(r, "Rendern & A4", self.start, True)
-        self.start_button.pack(side="left")
-        self.stop_button = button(r, "Stopp", self.stop)
-        self.stop_button.pack(side="left", padx=4)
-        self.pdf_button = button(r, "PDF öffnen", lambda: os.startfile(self.job.pdfs[0]))
-        self.pdf_button.pack(side="left")
-        self.folder_button = button(r, "Ergebnis", lambda: os.startfile(self.job.folder))
-        self.folder_button.pack(side="left", padx=4)
-        nav = tk.Frame(right, bg=INK)
-        nav.pack(fill="x", pady=(0, 8))
-        button(nav, "‹", lambda: self.show(self.page - 1)).pack(side="left")
-        button(nav, "›", lambda: self.show(self.page + 1)).pack(side="right")
+        self.up.current(app.up.current())
+        self.vinyl = toggle(row(right, 0), "Vinyl · Blau und Cyan sanfter", True)
+        self.layered = toggle(row(right, 0), "PhotoCraft-Projekte speichern", True)
+        section(right, "Ausgabe")
+        control(button(row(right), "Zielordner ändern …", lambda: self.pick(False)))
+        self.output = text(row(right), self.target.name, 9, fg=TEAL, width=1)
+        self.output.pack(fill="x")
+        nav = tk.Frame(center, bg=center["bg"])
+        nav.pack(fill="x", pady=(0, 6))
+        self.prev = button(nav, "‹", lambda: self.show(self.page - 1))
+        self.prev.pack(side="left")
+        self.next = button(nav, "›", lambda: self.show(self.page + 1))
+        self.next.pack(side="right")
         self.page_label = text(nav, "", 11, True, "white")
         self.page_label.pack(pady=5)
+        self.hint = text(center, "Karte anklicken, um das Artwork zu wählen", 9, False, "#a4ced0")
+        self.hint.pack(side="bottom", pady=(6, 0))
         self.canvas = tk.Canvas(
-            right, width=386, height=546, bg="white", highlightthickness=0, cursor="hand2"
+            center, width=100, height=100, bg=center["bg"], highlightthickness=0, cursor="hand2"
         )
-        self.canvas.pack()
+        self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Button-1>", self.clicked)
-        text(right, "Karte anklicken, um die Ausgabe zu wählen.", 10, True, "white").pack(
-            pady=(6, 0)
+        self.canvas.bind("<Configure>", lambda _: self.draw())
+        self.canvas.bind(
+            "<MouseWheel>", lambda e: self.show(self.page + (-1 if e.delta > 0 else 1))
         )
-        text(right, "63 × 88 mm   ·   A4   ·   Drucken bei 100 %", 9, False, "#b2d8d6").pack()
         self.refresh()
+        if selection:
+            self.restore(selection)
+
+    def single(self):
+        if not self.busy:
+            self.app.dpi.set(self.dpi.get())
+            self.app.up.current(self.up.current())
+            self.app.update_dpi()
+            self.win.grab_release()
+            self.win.withdraw()
+            self.app.root.deiconify()
+
+    def filter_rows(self):
+        needle = self.filter.get().strip().casefold()
+        for i, p in enumerate(self.paths):
+            if needle in (p.stem + " " + self.table.set(str(i), "state")).casefold():
+                self.table.move(str(i), "", "end")
+            else:
+                self.table.detach(str(i))
 
     def options(self):
         a = self.app
@@ -420,13 +531,14 @@ class BatchWindow:
             self.gap.get(),
             self.vinyl.get(),
             self.split.get(),
-            a.dpi.get(),
+            self.dpi.get(),
             self.lang,
-            a.upscale_mode(),
+            tuple(UPSCALE_MODES)[self.up.current()],
             self.layered.get(),
             a.templates,
             a.bleed.get(),
             keep_unmatched=True,
+            duplex=self.duplex.get(),
         )
 
     def pick(self, source):
@@ -441,13 +553,13 @@ class BatchWindow:
                 self.target = Path(p)
                 self.output.configure(text=self.target.name)
 
-    def restore(self):
+    def restore(self, path=None):
         if not self.paths:
             messagebox.showinfo(
                 "Auswahl laden", "Bitte zuerst den Kartenordner wählen.", parent=self.win
             )
             return
-        path = filedialog.askopenfilename(
+        path = path or filedialog.askopenfilename(
             parent=self.win,
             initialdir=self.target,
             title="Protokoll des bisherigen Auftrags auswählen",
@@ -456,10 +568,11 @@ class BatchWindow:
         if not path:
             return
         self.token += 1
+        self.generation += 1
         self.cancel = Event()
         self.lock(True)
         self.status.configure(text="Editionen aus dem Protokoll laden …")
-        task = self.app.pool.submit(restore_choices, path, self.paths, self.cancel)
+        task = self.app.pool.submit(restore_choices, path, self.paths, self.cancel, self.options())
 
         def poll():
             if not task.done():
@@ -473,8 +586,7 @@ class BatchWindow:
                 self.choices.update(entries)
                 self.refresh(keep=True)
                 for i, entry in entries.items():
-                    self.table.set(str(i), "state", code(entry.card) if entry.card else "Original")
-                    self.table.item(str(i), tags=("chosen",))
+                    self.describe(i, entry)
                 self.status.configure(text=f"{len(entries)} Plätze geladen · {len(failed)} prüfen")
                 self.detail.configure(
                     text="Prüfen · " + ", ".join(failed)
@@ -510,12 +622,16 @@ class BatchWindow:
         self.entries.clear()
         self.errors.clear()
         self.images.clear()
-        self.table.delete(*self.table.get_children())
-        self.input.configure(text=str(self.source)[-60:])
+        self.back_images.clear()
+        self.generation += 1
+        self.table.delete(*self.all_rows)
+        self.all_rows = [str(i) for i in range(len(files))]
+        self.input.configure(text=self.source.name)
         for i, p in enumerate(files):
-            self.table.insert(
-                "", "end", iid=str(i), values=(str(p.relative_to(self.source)), "Bereit")
-            )
+            self.table.insert("", "end", iid=str(i), values=(p.stem, "Bereit"))
+        self.filter.set("")
+        for i, entry in self.choices.items():
+            self.describe(i, entry)
         self.bar.configure(value=0, maximum=max(1, len(files)))
         self.status.configure(
             text=f"{len(files)} Dateien   ·   {(len(files) + 8) // 9} Bogen"
@@ -526,7 +642,8 @@ class BatchWindow:
             text="Vorschau der Vorlagen vor dem Rendern. Doppelklick auf eine Datei öffnet die Editionsauswahl."
         )
         self.lock(False)
-        self.show(min(self.page, max(0, (len(files) - 1) // 9)) if keep else 0)
+        self.show(self.page if keep else 0)
+        self.inspect_folder()
 
     def lock(self, busy):
         self.busy = busy
@@ -545,7 +662,12 @@ class BatchWindow:
             self.stop()
             return
         self.token += 1
+        self.generation += 1
         self.win.destroy()
+        if self.startup:
+            self.app.close()
+        else:
+            self.app.root.deiconify()
 
     def select(self, event):
         if self.table.selection():
@@ -553,16 +675,19 @@ class BatchWindow:
             self.detail.configure(
                 text=self.paths[i].name + "  ·  " + self.table.set(str(i), "state")
             )
-            if i // 9 != self.page:
-                self.show(i // 9)
+            self.go_to(i)
 
     def open_selected(self, event):
         if self.table.selection():
             self.edit(int(self.table.selection()[0]))
 
     def clicked(self, event):
+        if not self.paths and not self.busy:
+            self.pick(True)
+            return
         for i, (x, y, w, h) in self.rectangles.items():
             if x <= event.x < x + w and y <= event.y < y + h:
+                self.table.selection_set(str(i))
                 self.edit(i)
                 break
 
@@ -570,29 +695,173 @@ class BatchWindow:
         if not self.busy:
             Editions(self, index)
 
+    def open_sheet(self):
+        name, _ = self.pages[self.page]
+        paired = name != "Bogen"
+        pages = [i for i, (label, _) in enumerate(self.pages) if label == name]
+        files = [f for f in self.job.pdfs if f.name.startswith("MDFC") == paired]
+        os.startfile(
+            files[min(pages.index(self.page), len(files) - 1)] if files else self.job.pdfs[0]
+        )
+
+    def jump_sheet(self):
+        target = "Vorderseite" if self.pages[self.page][0] == "Bogen" else "Bogen"
+        self.show(next((j for j, (name, _) in enumerate(self.pages) if name == target), 0))
+
+    def regroup(self):
+        normal, paired = [], []
+        for i in range(len(self.paths)):
+            entry = self.choices.get(i) or self.entries.get(i)
+            (paired if self.duplex.get() and modal(entry) else normal).append(i)
+        self.pages = [("Bogen", normal[j : j + 9]) for j in range(0, len(normal), 9)]
+        for j in range(0, len(paired), 9):
+            for label in ("Vorderseite", "Rückseite"):
+                self.pages.append((label, paired[j : j + 9]))
+        if not self.pages:
+            self.pages = [("Bogen", [])]
+        self.page = min(self.page, len(self.pages) - 1)
+        if not self.busy and not self.job:
+            n = (len(normal) + 8) // 9
+            self.status.configure(
+                text=f"{len(self.paths)} Karten    ·    {n} Bogen    ·    {len(paired)} MDFC"
+                if self.paths
+                else "Wähle einen Kartenordner."
+            )
+        return len(paired)
+
+    def inspect_folder(self):
+        # Resolve all slots in the background so distant MDFCs join the same sheet.
+        generation = self.generation
+        opt = self.options()
+        pending = [
+            i for i in range(len(self.paths)) if i not in self.choices and i not in self.entries
+        ]
+
+        def step():
+            if generation != self.generation or self.busy or not pending:
+                return
+            i = pending.pop(0)
+            if i in self.choices or i in self.entries:
+                self.win.after(1, step)
+                return
+            task = self.app.pool.submit(plan, self.paths[i], opt)
+
+            def poll():
+                if generation != self.generation or self.busy:
+                    return
+                if not task.done():
+                    self.win.after(55, poll)
+                    return
+                if i not in self.choices and i not in self.entries:
+                    try:
+                        entry = task.result()
+                        self.entries[i] = entry
+                        self.describe(i, entry)
+                        if modal(entry) and opt.duplex:
+                            self.show(self.page)
+                    except Exception as exc:
+                        self.errors[i] = str(exc)
+                        self.table.set(str(i), "state", "Prüfen")
+                        self.table.item(str(i), tags=("review",))
+                step()
+
+            self.win.after(25, poll)
+
+        step()
+
+    def describe(self, i, entry):
+        state = code(entry.card) if entry.card else entry.reason
+        if entry.reason == "MDFC · Ausgabe prüfen":
+            self.errors[i] = entry.reason
+        if modal(entry) and self.duplex.get():
+            state = "↔ " + state
+        self.table.set(str(i), "state", state)
+        self.table.item(
+            str(i), tags=("review" if i in self.errors else "chosen" if i in self.choices else "",)
+        )
+
+    def go_to(self, i):
+        self.regroup()
+        if i not in self.pages[self.page][1]:
+            self.page = next((n for n, (_, ids) in enumerate(self.pages) if i in ids), 0)
+        self.show(self.page)
+
     def draw(self):
         canvas = self.canvas
         canvas.delete("all")
         self.photos = []
         self.rectangles = {}
-        gap = self.gap.get()
-        self.mm.configure(text=f"{gap:.1f} mm".replace(".", ","))
-        k = 386 / 210
-        count = min(9, len(self.paths) - self.page * 9)
-        xs, ys = cuts(count, gap)
-        for x in xs:
-            for y in [4, 537]:
-                canvas.create_line(x * k, y, x * k, y + 5, fill="#65727b")
-        for y in ys:
-            for x in [3, 378]:
-                canvas.create_line(x, y * k, x + 5, y * k, fill="#65727b")
-        for pos in range(count):
-            i = self.page * 9 + pos
-            x, y = slot(pos, gap)
-            x, y, w, h = round(x * k), round(y * k), round(63 * k), round(88 * k)
+        name, indices = self.pages[self.page]
+        back = name == "Rückseite"
+        images = self.back_images if back else self.images
+        gap = self.gap.get() if name == "Bogen" else DUPLEX_GAP
+        self.mm.configure(
+            text=f"{gap:.1f} mm".replace(".", ",") if name == "Bogen" else "4 mm · MDFC"
+        )
+        if not self.busy:
+            self.gap.configure(state="normal" if name == "Bogen" else "disabled")
+        cw, ch = canvas.winfo_width(), canvas.winfo_height()
+        if cw < 5 or ch < 5:
+            cw, ch = 380, 530
+        k = min((cw - 8) / 210, (ch - 8) / 297)
+        ox, oy = (cw - 210 * k) / 2, (ch - 297 * k) / 2
+        canvas.create_rectangle(
+            ox + 4, oy + 4, cw - ox + 4, ch - oy + 4, fill="#122433", outline=""
+        )
+        canvas.create_rectangle(ox, oy, cw - ox, ch - oy, fill="white", outline="")
+        if not indices:
+            for j in range(9):
+                x, y = slot(j, gap)
+                canvas.create_rectangle(
+                    ox + x * k,
+                    oy + y * k,
+                    ox + (x + 63) * k,
+                    oy + (y + 88) * k,
+                    fill="#f0f5f5",
+                    outline="white",
+                    width=2,
+                )
+            canvas.create_rectangle(
+                ox + 15, ch / 2 - 45, cw - ox - 15, ch / 2 + 45, fill=INK, outline=""
+            )
+            canvas.create_text(
+                cw / 2,
+                ch / 2 - 12,
+                text="Kartenordner wählen",
+                font=("Segoe UI", 13, "bold"),
+                fill="white",
+            )
+            canvas.create_text(
+                cw / 2,
+                ch / 2 + 15,
+                text="PNG, JPG, PDF, JSON oder .pcraft",
+                font=("Segoe UI", 9),
+                fill="#8ddccc",
+            )
+            return
+        if not back:
+            xs, ys = cuts(len(indices), gap)
+            for x in xs:
+                for y in (3, 291):
+                    canvas.create_line(
+                        ox + x * k, oy + y * k, ox + x * k, oy + (y + 3) * k, fill="#89999e"
+                    )
+            for y in ys:
+                for x in (2, 205):
+                    canvas.create_line(
+                        ox + x * k, oy + y * k, ox + (x + 3) * k, oy + y * k, fill="#89999e"
+                    )
+        for pos, i in enumerate(indices):
+            a, b = slot(reverse_slot(pos) if back else pos, gap)
+            x, y = round(ox + a * k), round(oy + b * k)
+            w, h = max(1, round(ox + (a + 63) * k) - x), max(1, round(oy + (b + 88) * k) - y)
             self.rectangles[i] = x, y, w, h
-            if i in self.images:
-                im = ImageTk.PhotoImage(self.images[i].resize((w, h), Image.Resampling.LANCZOS))
+            if back:
+                canvas.create_rectangle(
+                    x - 2 * k, y - 2 * k, x + w + 2 * k, y + h + 2 * k, fill="black", outline=""
+                )
+            if i in images:
+                im = ImageTk.PhotoImage(images[i].resize((w, h), Image.Resampling.LANCZOS))
                 self.photos.append(im)
                 canvas.create_image(x, y, image=im, anchor="nw")
             else:
@@ -607,39 +876,54 @@ class BatchWindow:
                 canvas.create_text(
                     x + w / 2,
                     y + h / 2,
-                    width=w - 9,
+                    width=max(1, w - 9),
                     text=self.paths[i].stem[:32] + ("\nPrüfen" if i in self.errors else "\n…"),
                     fill=INK,
                     justify="center",
                 )
-            if i in self.errors:
+            if i in self.errors or str(i) in self.table.selection():
                 canvas.create_rectangle(
-                    x + 1, y + 1, x + w - 1, y + h - 1, outline="#de6425", width=3
-                )
-            elif i in self.choices:
-                canvas.create_rectangle(
-                    x + 1, y + 1, x + w - 1, y + h - 1, outline="#44d7b6", width=2
+                    x + 1,
+                    y + 1,
+                    x + w - 1,
+                    y + h - 1,
+                    outline="#de6425" if i in self.errors else "#40ffe2",
+                    width=3,
                 )
 
     def show(self, page):
-        if page < 0 or page >= max(1, (len(self.paths) + 8) // 9):
-            return
-        self.page = page
-        self.page_label.configure(
-            text=f"Bogen  {page + 1}  /  {max(1, (len(self.paths) + 8) // 9)}"
+        self.regroup()
+        self.page = page = max(0, min(page, len(self.pages) - 1))
+        name, indices = self.pages[page]
+        back = name == "Rückseite"
+        self.jump.configure(
+            text="Zu den MDFCs" if name == "Bogen" else "Zu den Bögen",
+            state="normal"
+            if self.pages[0][0] != self.pages[-1][0] and self.pages[0][0] == "Bogen"
+            else "disabled",
+        )
+        title = "Bogen" if name == "Bogen" else "MDFC  ·  " + name
+        self.page_label.configure(text=f"{title}     {page + 1} / {len(self.pages)}")
+        self.prev.configure(state="normal" if page else "disabled")
+        self.next.configure(state="normal" if page + 1 < len(self.pages) else "disabled")
+        self.hint.configure(
+            text="Über die lange Kante wenden  ·  vorne schneiden"
+            if back
+            else "Karte anklicken, um das Artwork zu wählen"
         )
         self.draw()
         self.token += 1
         token = self.token
         opt = self.options()
-        pending = [i for i in self.rectangles if i not in self.images]
+        images = self.back_images if back else self.images
+        pending = [i for i in indices if i not in images]
 
         def step():
             if token != self.token or not pending or self.busy:
                 return
             i = pending.pop(0)
             p = self.paths[i]
-            selected = self.choices.get(i)
+            selected = self.choices.get(i) or self.entries.get(i)
 
             def load():
                 try:
@@ -649,7 +933,11 @@ class BatchWindow:
                         return None, small(Entry(p)), exc
                     except Exception:
                         raise exc
-                return entry, small(entry), None
+                view = paired_face(entry, int(back)) if opt.duplex and modal(entry) else entry
+                try:
+                    return entry, small(view), None
+                except Exception as exc:
+                    return entry, None, exc
 
             task = self.app.pool.submit(load)
 
@@ -659,23 +947,27 @@ class BatchWindow:
                 if not task.done():
                     self.win.after(55, poll)
                     return
+                changed = False
                 try:
                     entry, im, error = task.result()
-                    im.thumbnail((205, 285))
-                    self.images[i] = im
+                    if im is not None:
+                        im.thumbnail((300, 420))
+                        images[i] = im
+                    if entry:
+                        self.entries[i] = entry
+                        changed = name == "Bogen" and modal(entry) and opt.duplex
                     if error:
                         raise error
-                    self.entries[i] = entry
                     self.errors.pop(i, None)
-                    desc = code(entry.card) if entry.card else entry.reason
-                    tag = "chosen" if selected else ""
+                    if not self.job:
+                        self.describe(i, entry)
                 except Exception as exc:
                     self.errors[i] = str(exc)
-                    desc = "Prüfen · " + str(exc)
-                    tag = "review"
-                if not self.job or selected:
-                    self.table.set(str(i), "state", desc)
-                    self.table.item(str(i), tags=(tag,))
+                    self.table.set(str(i), "state", "Prüfen")
+                    self.table.item(str(i), tags=("review",))
+                if changed:
+                    self.show(self.page)
+                    return
                 self.draw()
                 step()
 
@@ -692,9 +984,24 @@ class BatchWindow:
     def start(self):
         if self.busy or not self.paths:
             return
+        for i, entry in self.entries.items():
+            if (
+                self.duplex.get()
+                and entry.reason == "MDFC · Ausgabe prüfen"
+                and i not in self.choices
+            ):
+                self.filter.set("")
+                self.table.selection_set(str(i))
+                self.table.see(str(i))
+                self.go_to(i)
+                self.status.configure(text="MDFC nicht eindeutig · bitte Edition wählen")
+                self.edit(i)
+                return
         self.token += 1
+        self.filter.set("")
         self.lock(True)
         self.job = None
+        self.generation += 1
         self.cancel = Event()
         self.bar.configure(value=0)
         events = queue.Queue()
@@ -718,7 +1025,7 @@ class BatchWindow:
                         value=i
                         + int(
                             msg.startswith(
-                                ("Bogen ", "Prüfen ·", "Text ·", "Raster ·", "Original ·")
+                                ("MDFC ", "Bogen ", "Prüfen ·", "Text ·", "Raster ·", "Original ·")
                             )
                         )
                     )

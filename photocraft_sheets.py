@@ -20,6 +20,12 @@ from pypdf.generic import (
 MM = 72 / 25.4
 A4 = (210 * MM, 297 * MM)
 SLOTS = 9
+DUPLEX_GAP = 4
+
+
+def reverse_slot(i):
+    """Turn portrait A4 over its long edge. Reflect locations, never glyphs."""
+    return i + 2 - 2 * (i % 3)
 
 
 def slot(i, gap=0):
@@ -221,22 +227,20 @@ class SheetWriter:
         self.items.append((spool, dims))
         return dims[-1]
 
-    def page(self, writer, items):
+    def page(self, writer, items, back=False):
         page = writer.add_blank_page(width=A4[0], height=A4[1])
         objects = DictionaryObject()
         page[Name("/Resources")] = DictionaryObject({Name("/XObject"): objects})
         commands = [f"q {MM:.10f} 0 0 {-MM:.10f} 0 {A4[1]:.9f} cm 0 g"]
-        bleed = min(1, self.gap / 2)
-        for row in range(math.ceil(len(items) / 3)):
-            x, y = slot(3 * row, self.gap)
-            n = min(3, len(items) - 3 * row)
-            width = 63 * n + self.gap * (n - 1) + 2 * bleed
+        bleed = self.gap / 2 if back else min(1, self.gap / 2)
+        positions = [slot(reverse_slot(i) if back else i, self.gap) for i in range(len(items))]
+        for x, y in positions:
             commands.append(
-                f"{x - bleed:.2f} {y - bleed:.2f} {width:.2f} {88 + 2 * bleed:.2f} re f"
+                f"{x - bleed:.2f} {y - bleed:.2f} {63 + 2 * bleed:.2f} {88 + 2 * bleed:.2f} re f"
             )
         vectors = []
         for i, (path, dims) in enumerate(items):
-            x, y = slot(i, self.gap)
+            x, y = positions[i]
             if dims is None:
                 commands.append(f"q 1 g {x} {y} 63 88 re f Q")
                 vectors.append((path, x, y))
@@ -248,7 +252,8 @@ class SheetWriter:
                 f"q {x - bleed:.2f} {y - bleed:.2f} {63 + 2 * bleed:.2f} {88 + 2 * bleed:.2f} re W n "
                 f"{width:.8f} 0 0 {-height:.8f} {x + (63 - width) / 2:.8f} {y + 44 + height / 2:.8f} cm {name} Do Q"
             )
-        commands.extend(marks(len(items), self.gap))
+        if not back:
+            commands.extend(marks(len(items), self.gap))
         commands.append("Q")
         content = DecodedStreamObject()
         content.set_data(("\n".join(commands) + "\n").encode("ascii"))
@@ -259,7 +264,7 @@ class SheetWriter:
             if path not in self.overlays:
                 continue
             w, h, width, height, _ = dims
-            x, y = slot(i, self.gap)
+            x, y = positions[i]
             overlay = PdfReader(io.BytesIO(self.overlays[path].read_bytes())).pages[0]
             clip_x = max(0, (width - 63) / 2 - bleed) * w / width
             clip_y = max(0, (height - 88) / 2 - bleed) * h / height
@@ -282,8 +287,14 @@ class SheetWriter:
             )
             page.merge_transformed_page(card, transform, expand=False)
 
-    def save(self, path, items=None):
+    def save(self, path, items=None, *, reverse=None, first=0):
         items = self.items if items is None else items
+        if reverse is not None and (
+            len(self.items) != len(reverse.items)
+            or self.items[first : first + len(items)] != items
+            or self.gap != reverse.gap
+        ):
+            raise ValueError("MDFC-Seiten passen nicht zusammen.")
         if not items:
             raise ValueError("Keine druckfähige Karte.")
         if path.exists():
@@ -295,11 +306,20 @@ class SheetWriter:
             for i in range(0, len(items), SLOTS):
                 self.check()
                 self.page(writer, items[i : i + SLOTS])
+                if reverse is not None:
+                    self.check()
+                    reverse.page(
+                        writer,
+                        reverse.items[first + i : first + min(i + SLOTS, len(items))],
+                        back=True,
+                    )
             with temp.open("xb") as stream:
                 writer.write(stream)
             with temp.open("rb") as stream:
                 doc = PdfReader(stream)
-                if len(doc.pages) != math.ceil(len(items) / SLOTS) or any(
+                if len(doc.pages) != math.ceil(len(items) / SLOTS) * (
+                    2 if reverse is not None else 1
+                ) or any(
                     abs(float(p.mediabox.width) - A4[0]) > 0.01
                     or abs(float(p.mediabox.height) - A4[1]) > 0.01
                     for p in doc.pages

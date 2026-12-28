@@ -109,7 +109,7 @@ class FolderTests(unittest.TestCase):
         p = self.root / "abc 17 en My Card - 2400ppi (2).png"
         self.card.rename(p)
         lookup.return_value = {"name": "My Card"}
-        self.assertIsNone(plan(p, Options()).card)
+        self.assertIsNone(plan(p, Options(duplex=False)).card)
         selected = plan(p, Options(mode="render"))
         lookup.assert_called_once_with("abc", "17", "en")
         self.assertIsNone(selected.art)
@@ -163,6 +163,78 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(len(entries), 2)
         self.assertIsNone(entries[0].card)
         self.assertEqual(entries[1].card["collector_number"], "17")
+
+    def modal_entry(self, side=0):
+        return Entry(
+            self.card,
+            dict(
+                layout="modal_dfc",
+                set="abc",
+                collector_number="2",
+                lang="en",
+                card_faces=[
+                    dict(name=name, image_uris={"normal": "ref"}) for name in ("Front", "Back")
+                ],
+            ),
+            side,
+        )
+
+    @patch("photocraft_batch.render")
+    def test_duplex_mixed_and_partial(self, render):
+        render.return_value = [self.card]
+        selected = self.modal_entry(1)
+        result = run([selected, self.card, selected, selected, selected], self.root)
+        self.assertEqual(result.count, 5)
+        self.assertEqual([x.name for x in result.pdfs], ["Druckboegen-A4.pdf", "MDFC-A4.pdf"])
+        self.assertEqual([c.kwargs["side"] for c in render.call_args_list], [0, 1] * 4)
+        self.assertEqual([c.kwargs["bleed"] for c in render.call_args_list], [False, True] * 4)
+        pages = PdfReader(result.pdfs[1]).pages
+        self.assertEqual(len(pages), 2)
+        front, back = (page.get_contents().get_data() for page in pages)
+        self.assertIn(b"0.075 w", front)
+        self.assertNotIn(b"0.075 w", back)
+        self.assertIn(b"138.50 10.50 67.00 92.00 re W n", back)
+        self.assertIn(b"138.50 102.50 67.00 92.00 re W n", back)
+        self.assertIn("Platz 4 ↔ 6", result.records[-1]["Platz"])
+
+    @patch("photocraft_batch.render")
+    def test_duplex_multi_sheet_and_split(self, render):
+        render.return_value = [self.card]
+        for split in (False, True):
+            result = run([self.modal_entry()] * 10, self.root, Options(split=split))
+            docs = [PdfReader(p) for p in result.pdfs]
+            self.assertEqual([len(d.pages) for d in docs], [2, 2] if split else [4])
+            self.assertEqual(
+                [len(p["/Resources"]["/XObject"]) for d in docs for p in d.pages], [9, 9, 1, 1]
+            )
+
+    @patch("photocraft_batch.render")
+    def test_duplex_missing_face_does_not_shift(self, render):
+        render.side_effect = [[self.card], ValueError("broken back"), [self.card], [self.card]]
+        result = run([self.modal_entry()] * 2, self.root)
+        self.assertEqual(result.count, 1)
+        self.assertIn("broken back", result.records[0]["Prüfen"])
+        self.assertIn("Platz 1 ↔ 3", result.records[1]["Platz"])
+        self.assertEqual(
+            [len(p["/Resources"]["/XObject"]) for p in PdfReader(result.pdfs[0]).pages], [1, 1]
+        )
+
+    @patch("photocraft_batch.render")
+    def test_duplex_opt_out(self, render):
+        render.return_value = [self.card]
+        result = run([self.modal_entry(1)], self.root, Options(duplex=False))
+        self.assertEqual(render.call_count, 1)
+        self.assertEqual(render.call_args.kwargs["side"], 1)
+        self.assertEqual(result.pdfs[0].name, "Druckboegen-A4.pdf")
+
+    @patch("photocraft_catalog.printing")
+    def test_direct_mdfc(self, lookup):
+        lookup.return_value = self.modal_entry().card
+        p = self.card.with_name("Front [abc] {2}.png")
+        self.card.rename(p)
+        e = plan(p, Options())
+        self.assertTrue(e.direct)
+        self.assertEqual(e.card["layout"], "modal_dfc")
 
     def test_vinyl_alpha(self):
         im = Image.new("RGBA", (1, 1), (40, 160, 240, 255))
