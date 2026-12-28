@@ -53,7 +53,7 @@ def fetch(url, kind="json", age=86400):
     req = Request(
         url,
         headers={
-            "User-Agent": "ProxyshopPhotoCraft/0.5.2 (github.com/RadicalRoc/Proxyshop)",
+            "User-Agent": "ProxyshopPhotoCraft/0.5.3 (github.com/RadicalRoc/Proxyshop)",
             "Accept": "application/json" if kind == "json" else "*/*",
         },
     )
@@ -123,11 +123,60 @@ def face(card, side=0):
     return result
 
 
-def search(name, lang):
-    name = name.replace('"', "").strip()
-    if not name or len(name) > 200:
-        raise ValueError("Bitte einen Kartennamen angeben.")
-    query = f'!"{name}" lang:{lang} game:paper'
+TOKEN_LAYOUTS = {"token", "double_faced_token"}
+TOKEN_WORD = r"(?:tokens?|spielsteine?)"
+TOKEN_ALIASES = {
+    "schatz": "Treasure",
+    "speise": "Food",
+    "hinweis": "Clue",
+    "kopie": "Copy",
+    "gestaltwandler": "Shapeshifter",
+    "soldat": "Soldier",
+    "blut": "Blood",
+    "eichhörnchen": "Squirrel",
+}
+
+
+def token_query(text):
+    """Distinguish a request for a token from a card with the same name."""
+    name = text.strip().replace('"', "")
+    match = re.fullmatch(rf"{TOKEN_WORD}[\s:–-]+(.+)|(.+?)[\s:–-]+{TOKEN_WORD}", name, re.I)
+    if match:
+        name = (match[1] or match[2]).strip()
+    return name, bool(match)
+
+
+@lru_cache(maxsize=1)
+def token_names():
+    # Only use known labels for background lookups. Never send arbitrary filenames.
+    names = set(
+        "Treasure Food Clue Blood Copy Robot Shapeshifter Soldier Zombie Spirit Goblin Beast Saproling Squirrel Angel Demon Dragon Wolf Cat".casefold().split()
+    )
+    names.update(TOKEN_ALIASES)
+    names.add("robot villain")
+    for file in (HOME / "cache").glob("*.json"):
+        try:
+            payload = json.loads(file.read_bytes())
+            for card in payload.get("data", [payload]):
+                for part in card.get("all_parts", []):
+                    if part.get("component") == "token":
+                        names.add(part["name"].casefold())
+                if card.get("layout") in TOKEN_LAYOUTS:
+                    names.update(card["name"].casefold().split(" // "))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            continue
+    return names
+
+
+def token_filename(path):
+    name = re.sub(r"^\d+\s*[-–]\s*", "", Path(path).stem)
+    base, explicit = token_query(name)
+    if explicit or base.casefold() in token_names():
+        return name
+    return ""
+
+
+def _prints(query):
     url = (
         API
         + "/cards/search?"
@@ -137,24 +186,115 @@ def search(name, lang):
     for _ in range(8):
         try:
             page = json.loads(fetch(url))
-        except ValueError:
-            if cards:
+        except ValueError as exc:
+            if cards or getattr(exc.__cause__, "code", None) != 404:
                 raise
-            resolved = api("/cards/named?" + urlencode({"fuzzy": name}))
-            if resolved["name"].casefold() == name.casefold():
-                raise
-            query = "oracleid:" + resolved["oracle_id"] + f" lang:{lang} game:paper"
-            page = api(
-                "/cards/search?"
-                + urlencode(dict(q=query, unique="prints", order="released", dir="desc"))
-            )
+            return []
         cards.extend(page["data"])
         if not page["has_more"]:
             break
         url = page["next_page"]
-    if not cards:
-        raise ValueError("Keine Papierausgabe gefunden.")
     return cards
+
+
+def _tokens(cards, name):
+    results = []
+    for c in cards:
+        if c.get("layout") == "token":
+            results.append(c)
+        elif c.get("layout") == "double_faced_token":
+            for i, f in enumerate(c.get("card_faces", [])):
+                if any(
+                    (f.get(key) or "").casefold() == name.casefold()
+                    for key in ("name", "printed_name")
+                ):
+                    results.append(dict(c, _token_side=i))
+    return results
+
+
+def search(name, lang):
+    name, explicit = token_query(name)
+    if not name or len(name) > 200:
+        raise ValueError("Bitte einen Kartennamen angeben.")
+    alias = TOKEN_ALIASES.get(name.casefold(), name)
+    # Scryfall excludes tokens by default. Keep normal cards first for ambiguous names.
+    if not explicit:
+        query = f'!"{name}" lang:{lang} game:paper'
+        try:
+            cards = _prints(query + " include:extras")
+        except OSError:
+            # Offline, earlier versions may have cached only the regular query.
+            cards = _prints(query)
+        regular = [
+            c for c in cards if c.get("layout") not in TOKEN_LAYOUTS | {"art_series", "front_card"}
+        ]
+        tokens = _tokens(cards, name)
+        themes = [c for c in cards if c.get("layout") == "front_card"]
+        if regular or tokens or themes:
+            return regular + tokens + themes
+    if explicit or lang != "en" or alias != name:
+        for language in dict.fromkeys((lang, "en")):
+            key = alias if language == "en" else name
+            tokens = _tokens(_prints(f'!"{key}" t:token lang:{language} game:paper'), key)
+            if tokens:
+                return tokens
+    if explicit:
+        raise ValueError("Kein passender Spielstein gefunden. Englischen Token-Namen prüfen.")
+    resolved = api("/cards/named?" + urlencode({"fuzzy": name}))
+    if resolved["name"].casefold() != name.casefold():
+        cards = _prints("oracleid:" + resolved["oracle_id"] + f" lang:{lang} game:paper")
+        if cards:
+            return cards
+    raise ValueError("Keine Papierausgabe gefunden.")
+
+
+def match_token(path, cards):
+    """Compare a bounded preview page and reject uncertain or lookalike prints."""
+    import io
+
+    def thumbnail(source):
+        with Image.open(source) as image:
+            image.draft("RGB", (980, 1360))
+            return np.asarray(image.convert("RGB").resize((488, 680)), dtype=np.int16)[6:-6, 6:-6]
+
+    def ref(c):
+        return face(c, c.get("_token_side", 0))
+
+    def score(c):
+        url = ref(c)["image_uris"]["normal"]
+        image = thumbnail(io.BytesIO(fetch(url, "jpg", 30 * 86400)))
+        return float(np.abs(sample - image).mean()), image, c
+
+    tokens = [c for c in cards if c.get("layout") in TOKEN_LAYOUTS]
+    if not tokens:
+        return None
+    candidates = tokens[:8] + [c for c in cards if c.get("layout") == "front_card"][:1]
+    try:
+        sample = thumbnail(path)
+        matches = [score(c) for c in candidates]
+        best, image, card = min(matches, key=lambda x: x[0])
+        if best > 6:
+            return None
+        art = ref(card).get("illustration_id")
+        related = [c for c in tokens[8:] if art and ref(c).get("illustration_id") == art]
+        if len(related) > 4:
+            return None
+        matches.extend(score(c) for c in related)
+        best, image, card = min(matches, key=lambda x: x[0])
+        for distance, other, c in matches:
+            if card is c or distance > best + 3:
+                continue
+            # Reprints can differ only in a few digits of the collector number.
+            mask = np.max(np.abs(image - other), axis=2) > 70
+            if (
+                mask.sum() < 32
+                or np.abs(sample[mask] - image[mask]).mean() + 35
+                >= np.abs(sample[mask] - other[mask]).mean()
+            ):
+                return None
+        return card
+    except (OSError, KeyError, ValueError):
+        return None
 
 
 @lru_cache(maxsize=1)
@@ -238,6 +378,22 @@ def resolve(name, art, lang="en"):
         match = re.search(r"\[([a-zA-Z0-9]{2,8})\]\s*\{([\w★+-]+)\}", Path(art).stem)
         if match and not name:
             return [printing(*match.groups(), lang)], 0, "Ausgabe aus dem Dateinamen"
+    if art and (hint := name or token_filename(art)):
+        if token_query(hint)[1] or hint.casefold() in token_names():
+            candidates = search(hint, lang)
+            matched = match_token(art, candidates)
+            if matched:
+                return (
+                    [matched] + [c for c in candidates if c is not matched],
+                    matched.get("_token_side", 0),
+                    "Druckbild abgeglichen",
+                )
+            if candidates and candidates[0].get("layout") in TOKEN_LAYOUTS:
+                return (
+                    candidates,
+                    candidates[0].get("_token_side", 0),
+                    "Kein eindeutiges Druckbild · Ausgabe wählen",
+                )
     found = None
     side = 0
     if art:
@@ -250,6 +406,12 @@ def resolve(name, art, lang="en"):
     if found and not name:
         name = found["name"]
     cards = search(name, lang)
+    if found and found.get("layout") == "front_card":
+        for c in cards:
+            if c.get("id") == found.get("id"):
+                return [c] + [other for other in cards if other is not c], 0, "Artwork zugeordnet"
+    if cards[0].get("layout") in TOKEN_LAYOUTS:
+        return cards, cards[0].get("_token_side", 0), f"{len(cards)} Ausgaben · Spielsteine zuerst"
     if found and found.get("oracle_id") == cards[0].get("oracle_id"):
         artwork = face(found, side).get("illustration_id")
         same = [c for c in cards if artwork and face(c, side).get("illustration_id") == artwork]
@@ -356,8 +518,20 @@ def locate(card, folder=None):
     raise FileNotFoundError(f"{spec}.psd fehlt. Bitte den Vorlagenordner auswählen.")
 
 
+def edition_kind(c):
+    if c.get("layout") in TOKEN_LAYOUTS:
+        return "Token"
+    if c.get("layout") == "front_card":
+        return "Themenkarte"
+    return ""
+
+
 def label(c):
-    return f"{c['set'].upper()} {c['collector_number']}  ·  {c.get('set_name', '')}  ·  {c.get('released_at', '')}"
+    prefix = f"{edition_kind(c)} · {c.get('lang', '').upper()} · " if edition_kind(c) else ""
+    return (
+        prefix
+        + f"{c['set'].upper()} {c['collector_number']}  ·  {c.get('set_name', '')}  ·  {c.get('released_at', '')}"
+    )
 
 
 def type_label(c):

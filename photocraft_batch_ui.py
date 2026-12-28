@@ -15,7 +15,15 @@ from zipfile import ZipFile
 from PIL import Image, ImageOps, ImageTk
 
 from photocraft_batch import EXPORTED, Entry, Options, plan, run, scan, restore_choices, Stopped
-from photocraft_catalog import face, fetch, resolve, search
+from photocraft_catalog import (
+    face,
+    fetch,
+    resolve,
+    search,
+    edition_kind,
+    token_filename,
+    token_query,
+)
 from photocraft_sheets import cuts, slot, reverse_slot, DUPLEX_GAP, inner_ticks
 from photocraft_batch import modal, paired_face
 from photocraft_assets import UPSCALE_MODES
@@ -144,7 +152,19 @@ class Editions:
         name = self.entry.card["name"] if self.entry.card else match[4] if match else ""
         if not name and (numbered := re.fullmatch(r"\d+\s*[-–]\s*(.+)", self.original.stem)):
             name = numbered[1]
-        self.name.insert(0, name)
+        if self.entry.card and edition_kind(self.entry.card) == "Token":
+            name = face(self.entry.card, self.side)["name"] + " Token"
+        self.name.insert(0, name or token_filename(self.original))
+        button(top, "Nur Tokens", self.find_tokens).pack(side="left")
+        self.find()
+
+    def find_tokens(self):
+        name, _ = token_query(self.name.get())
+        if not name:
+            self.status.configure(text="Namen eingeben, z. B. Treasure.")
+            return
+        self.name.delete(0, "end")
+        self.name.insert(0, name + " Token")
         self.find()
 
     def close(self):
@@ -177,6 +197,7 @@ class Editions:
         lang = self.parent.lang
         if self.entry.card:
             lang = self.entry.card.get("lang", lang)
+        self.count.configure(text="")
         self.status.configure(text="Drucke werden gesucht …")
         self.cards = []
         for b in self.buttons:
@@ -189,6 +210,9 @@ class Editions:
 
         def found(pair):
             self.cards, self.side = pair
+            if self.entry.card:
+                current = self.entry.card.get("id")
+                self.cards.sort(key=lambda c: c.get("id") != current)
             if not name:
                 self.name.insert(0, self.cards[0]["name"])
             self.display(0)
@@ -201,7 +225,7 @@ class Editions:
         self.page = page
         self.token += 1
         self.status.configure(
-            text="Eine Ausgabe anklicken, um sie nur für diesen Platz zu übernehmen. Originaldatei setzt die Wahl zurück."
+            text="Eine Ausgabe anklicken, um sie für diesen Platz zu übernehmen. „Zurücksetzen“ hebt die Wahl auf."
         )
         self.count.configure(
             text=f"{len(self.cards)} Ausgaben    ·    {page + 1} / {(len(self.cards) + 7) // 8}"
@@ -213,6 +237,8 @@ class Editions:
                 continue
             card = self.cards[j]
             title = code(card)
+            if edition_kind(card):
+                title = edition_kind(card) + " · " + title
             b.configure(text=title + "\nLädt …")
 
             def ready(im, b=b, title=title, card=card):
@@ -225,7 +251,7 @@ class Editions:
                 b.bind(
                     "<Enter>",
                     lambda e: self.status.configure(
-                        text=card["name"]
+                        text=face(card, card.get("_token_side", self.side))["name"]
                         + "  ·  "
                         + card.get("set_name", "")
                         + "  ·  "
@@ -233,7 +259,12 @@ class Editions:
                     ),
                 )
 
-            self.later(lambda card=card: small(Entry(self.original, card, self.side)), ready)
+            self.later(
+                lambda card=card: small(
+                    Entry(self.original, card, card.get("_token_side", self.side))
+                ),
+                ready,
+            )
 
     def direct(self):
         try:
@@ -248,10 +279,19 @@ class Editions:
             self.parent.choices.pop(self.index, None)
         else:
             c = self.cards[j]
-            side = self.side if c.get("card_faces") else 0
-            self.parent.choices[self.index] = Entry(
-                self.original, c, side, None, "Auswahl in der A4-Vorschau"
-            )
+            side = c.get("_token_side", self.side) if c.get("card_faces") else 0
+            if (
+                self.entry.direct
+                and self.entry.card
+                and c.get("id")
+                and c["id"] == self.entry.card.get("id")
+                and side == self.entry.side
+            ):
+                self.parent.choices[self.index] = self.entry
+            else:
+                self.parent.choices[self.index] = Entry(
+                    self.original, c, side, None, "Auswahl in der A4-Vorschau"
+                )
         self.apply()
 
     def apply(self):
@@ -287,7 +327,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.5.2")
+        win.title("ProxyCraft   ·   Druckbögen   /   0.5.3")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -302,7 +342,7 @@ class BatchWindow:
         button(header, "Einzelkarte  ↗", self.single).pack(side="right")
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
-        text(header, "PhotoCraft    0.5.2", 9, False, "#aac8cf").pack(side="right", padx=18)
+        text(header, "PhotoCraft    0.5.3", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)

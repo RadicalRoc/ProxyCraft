@@ -11,7 +11,7 @@ from zipfile import is_zipfile
 
 from PIL import Image
 
-from photocraft_catalog import face, printing, resolve
+from photocraft_catalog import face, printing, resolve, token_filename, match_token, search
 from photocraft_engine import render, session
 from photocraft_sheets import SheetWriter, geometry, SLOTS, DUPLEX_GAP, reverse_slot
 
@@ -366,6 +366,19 @@ def plan(p, opt):
         if opt.mode == "ready" or (opt.mode == "auto" and ready):
             if not ready:
                 raise ValueError("Keine fertige Karte im Format 63 × 88 mm.")
+            if opt.mode == "auto" and (hint := token_filename(p)):
+                try:
+                    matched = match_token(p, search(hint, opt.lang))
+                    if matched:
+                        return Entry(
+                            p,
+                            matched,
+                            matched.get("_token_side", 0),
+                            reason="Druckbild abgeglichen",
+                            direct=True,
+                        )
+                except (ValueError, OSError):
+                    pass  # An offline gallery must not block printing a ready file.
             return detect_pair(p, opt) if opt.mode == "auto" and opt.duplex else Entry(p)
         match = EXPORTED.fullmatch(p.stem)
         if match:
@@ -397,6 +410,7 @@ def plan(p, opt):
                 "Artwork zugeordnet",
                 "Ausgabe aus dem Dateinamen",
                 "Eindeutiger Druck",
+                "Druckbild abgeglichen",
             ):
                 if ready and opt.keep_unmatched:
                     if opt.duplex and cards[0].get("layout") == "modal_dfc":
@@ -420,6 +434,12 @@ def plan(p, opt):
 def prepare(entry, index, out, opt, progress, record, check, parts):
     if not entry.card or entry.direct:
         source = export_ready(entry.path, index, out, progress, record, parts)
+        if entry.direct and entry.card:
+            c = face(entry.card, entry.side)
+            record.update(
+                Ausgabe=" ".join(c[k] for k in ("set", "collector_number", "lang", "name")),
+                Direkt="ja",
+            )
         if entry.reason == "Original beibehalten":
             record["Verfahren"] = entry.reason
         return source

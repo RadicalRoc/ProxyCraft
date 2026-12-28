@@ -19,6 +19,74 @@ class PhotoCraftTests(unittest.TestCase):
     def setUp(self):
         self.card = json.loads((ROOT / "photocraft_demo.json").read_text("utf8"))
 
+    @patch("photocraft_catalog._prints")
+    def test_treasure_query_and_side(self, prints):
+        from photocraft_catalog import search, edition_kind
+
+        token = dict(name="Treasure", layout="token")
+        back = dict(
+            name="Merfolk // Treasure",
+            layout="double_faced_token",
+            card_faces=[
+                dict(name="Merfolk", image_uris={"normal": "front"}),
+                dict(name="Treasure", image_uris={"normal": "back"}),
+            ],
+        )
+        prints.return_value = [dict(name="Treasure", layout="front_card"), token, back]
+        for name in ("Treasure Token", "token: treasure", "Schatz-Spielstein"):
+            cards = search(name, "en")
+            self.assertIn("t:token", prints.call_args.args[0])
+            self.assertEqual(len(cards), 2)
+            self.assertEqual(cards[0], token)
+            self.assertEqual(
+                face(cards[1], cards[1]["_token_side"])["image_uris"]["normal"], "back"
+            )
+            self.assertNotIn("_token_side", back)
+        cards = search("Treasure", "en")
+        self.assertEqual(cards[0], token)
+        self.assertEqual(edition_kind(cards[-1]), "Themenkarte")
+
+    @patch("photocraft_catalog._prints")
+    def test_token_same_name_as_card(self, prints):
+        from photocraft_catalog import search
+
+        token = dict(name="Shapeshifter", layout="token")
+        normal = dict(name="Shapeshifter", layout="normal")
+        prints.return_value = [token, normal]
+        self.assertEqual(search("Shapeshifter", "en"), [normal, token])
+        self.assertEqual(search("Shapeshifter Token", "en"), [token])
+        prints.return_value = [normal]
+        with self.assertRaisesRegex(ValueError, "Spielstein"):
+            search("Shapeshifter Token", "en")
+
+    @patch("photocraft_catalog._prints")
+    def test_token_english_fallback(self, prints):
+        from photocraft_catalog import search
+
+        token = dict(name="Treasure", layout="token", lang="en")
+        prints.side_effect = [[], [token]]
+        self.assertEqual(search("Schatz Spielstein", "de"), [token])
+        self.assertIn('!"Treasure" t:token lang:en', prints.call_args.args[0])
+
+    @patch("photocraft_catalog.fetch")
+    def test_token_preserve_when_indistinguishable(self, fetch):
+        from photocraft_catalog import match_token, token_filename
+        from photocraft_batch import plan, Options
+
+        with TemporaryDirectory() as d:
+            p = Path(d) / "103 - Treasure.png"
+            self.assertEqual(token_filename(p), "Treasure")
+            Image.new("RGB", (630, 880), "black").save(p)
+            token = dict(layout="token", image_uris={"normal": "dummy"})
+            fetch.return_value = p.read_bytes()
+            self.assertIsNone(match_token(p, [token, dict(token)]))
+            with patch("photocraft_batch.search", return_value=[token]):
+                entry = plan(p, Options(duplex=False))
+                self.assertTrue(entry.direct)
+                self.assertIs(entry.card, token)
+            with patch("photocraft_batch.search", side_effect=OSError("offline")):
+                self.assertIsNone(plan(p, Options(duplex=False)).card)
+
     def test_proxyshop_frames(self):
         self.assertEqual(get_frame_details(self.card)["background"], "U")
         self.card["mana_cost"] = "{W}{U}"

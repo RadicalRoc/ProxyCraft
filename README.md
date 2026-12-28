@@ -1,4 +1,10 @@
-# Proxyshop für PhotoCraft 0.5.2
+# Proxyshop für PhotoCraft 0.5.3
+
+## Spielsteine in 0.5.3
+
+In der Einzelkarte und in der A4-Galerie findet „Treasure“ die Spielsteine und die gleichnamige Jumpstart-Themenkarte. „Treasure Token“, „Token: Treasure“ oder „Schatz-Spielstein“ zeigen nur Spielsteine. In der Galerie reicht dazu ein Klick auf **Nur Tokens**. Bei Namen wie „Shapeshifter“ bleiben reguläre Karten ebenfalls verfügbar. Fehlen deutsche Spielsteine, versucht die Suche englische Ausgaben. Die Ausgabe zeigt das Sprachkürzel.
+
+Bei bekannten Token-Namen im Dateinamen vergleicht die Automatik das Bild lokal mit bis zu acht aktuellen Token-Vorschauen, einer Themenkarte und bis zu vier weiteren Drucken desselben Motivs. Weitere Ausgaben bleiben in der Galerie wählbar. Fertige Karten behalten in der Automatik ihre Originalauflösung. Bei doppelseitigen Tokens wird nur die gesuchte Seite übernommen. Die Token-Schrift bleibt Teil des Bildes.
 
 ## Schnittmarken in 0.5.2
 
