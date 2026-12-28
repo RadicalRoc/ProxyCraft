@@ -1,6 +1,14 @@
-# Proxyshop für PhotoCraft 0.3.3
+# Proxyshop für PhotoCraft 0.4.0
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
+
+## Hybrid-PDF und Trennlinien
+
+Beim Einzelexport entstehen PNG, eine Karten-PDF mit 63 × 88 mm Endformat und auf Wunsch ein .pcraft-Projekt. **PDF öffnen** zeigt die letzte Einzelkarte. Mit `--png-only` erzeugt die Kommandozeile nur ein PNG. Bei **Ordner & A4** landet der Text direkt im Druckbogen. Für einen Ordner mit flachen Kartenbildern **Karten neu rendern** wählen und die Editionen in der Vorschau prüfen. Bei vorhandenen PhotoCraft-Projekten kann die Automatik die Textebenen direkt übernehmen.
+
+Proxyshop liest Zeilen, Schriftstile und Zeichenpositionen aus PhotoCraft. Es exportiert den Hintergrund ohne die übernommenen Ebenen und setzt den sichtbaren Text mit eingebetteten Schriftuntergruppen ins PDF. Auch Manasymbole aus Proxyglyph bleiben als Schrift erhalten. Einfache Set-Symbole werden entlang ihrer Farbflächen nachgezeichnet. Komplexe Verläufe bleiben Bildbestandteile. Bei modernen Vorlagen mit Divider-Ebene erscheint die Trennlinie nur zwischen Regel- und Flavortext.
+
+Zum Ändern der Schrift im PDF ist ein PDF-Editor mit den passenden lokal installierten Schriften sinnvoll. Für größere Änderungen und neue Umbrüche das .pcraft-Projekt benutzen. Bilder ohne Textebenen, Originalansichten und einzelne nicht unterstützte Ebenen bleiben gerastert. Das Protokoll weist beim Neusatz auf solche Fälle hin. Importierte Karten-PDFs werden ohne erneute Vinylkorrektur platziert.
 
 **Goldrahmen in 0.3.2** – Bei mehrfarbigen Karten in der Vorlage `UniversesBeyond.psd` verwendet PhotoCraft die goldene Fläche für die Seiten und das Textfeld. Bei zweifarbigen legendären Karten bleibt die Krone zweifarbig. Hybridkarten und Länder behalten ihre bisherigen Farben. Bereits exportierte Bilder und Bögen lassen sich durch erneutes Rendern aktualisieren.
 
@@ -30,7 +38,7 @@ Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt P
 
 Über **Auswahl laden …** lässt sich nach Wahl des ursprünglichen Eingabeordners eine frühere `Protokoll.txt` öffnen. Die App übernimmt die Edition und Kartenseite der zugeordneten Dateien. Sie setzt fertige Karten, die damals nicht erkannt wurden, direkt ein. Eigene Textänderungen oder zusätzliche Illustrationen sind im Protokoll nicht enthalten.
 
-Eingaben sind PNG, JPEG, TIFF, BMP, WebP, einzelne Scryfall-Karten als JSON, PhotoCraft-Projekte und einseitige Karten-PDFs im Verhältnis 63 × 88. Für die PDF-Vorschau wird optional `pdftoppm` im PATH verwendet. Bei PNG und .pcraft mit identischem Namen zählt die PNG einmal, außer wenn das Projekt mehr als zwei Sekunden neuer ist. Einzelne Projekte werden über PhotoCraft als Bild exportiert. Hochauflösende Aufträge brauchen ausreichend freien Speicher für die temporären, verlustfrei komprimierten Karten und das PDF.
+Eingaben sind PNG, JPEG, TIFF, BMP, WebP, einzelne Scryfall-Karten als JSON, PhotoCraft-Projekte und einseitige Karten-PDFs im Verhältnis 63 × 88. Für die PDF-Vorschau wird optional `pdftoppm` im PATH verwendet. Gleichnamige PDF-, .pcraft- und PNG-Dateien zählen nur einmal. Die Automatik bevorzugt bei zeitgleichem Export die PDF, danach das Projekt. Eine mehr als zwei Sekunden neuere Bearbeitung hat Vorrang. Beim Neurendern wird die dazugehörige PNG zur Erkennung verwendet. Hochauflösende Aufträge brauchen ausreichend freien Speicher für die temporären, verlustfrei komprimierten Karten und das PDF.
 
 ## Schrift und Druckformat
 

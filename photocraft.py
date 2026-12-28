@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.3.3. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.4.0. German desktop and command line."""
 
 import argparse
 import io
@@ -27,7 +27,7 @@ def output_file(folder, card, dpi):
     for i in range(1, 10000):
         suffix = "" if i == 1 else f" ({i})"
         path = Path(folder) / f"{stem} - {dpi}ppi{suffix}.png"
-        if not path.exists() and not path.with_suffix(".pcraft").exists():
+        if not any(path.with_suffix(s).exists() for s in (".png", ".pcraft", ".pdf")):
             return path
     raise ValueError("Ausgabeordner prüfen.")
 
@@ -52,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("Proxyshop  /  PhotoCraft  0.3.3")
+        root.title("Proxyshop  /  PhotoCraft  0.4.0")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -130,7 +130,7 @@ class Studio:
 
         head = row()
         caption(head, "Proxyshop", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.3.3", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.4.0", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -246,8 +246,9 @@ class Studio:
         self.notice.pack(fill="x", pady=8)
         r = tk.Frame(right, bg=right["bg"])
         r.pack(fill="x")
-        button(r, "Ordner öffnen", self.open_folder).pack(side="left")
-        button(r, "Projekt öffnen", self.open_project).pack(side="right")
+        button(r, "Ordner", self.open_folder).pack(side="left")
+        button(r, "PDF öffnen", self.open_pdf, True).pack(side="left", padx=4)
+        button(r, "Projekt", self.open_project).pack(side="right")
         self.name.focus_set()
         self.demo()
 
@@ -530,8 +531,15 @@ class Studio:
         self.folder.mkdir(parents=True, exist_ok=True)
         os.startfile(str(self.folder))
 
+    def open_pdf(self):
+        pdf = next((p for p in self.files if p.suffix.lower() == ".pdf"), None)
+        if pdf and pdf.is_file():
+            os.startfile(str(pdf))
+        else:
+            self.status.configure(text="Zuerst eine Karte als PDF exportieren.")
+
     def open_project(self):
-        if len(self.files) > 1:
+        if len(self.files) > 1 and self.files[1].suffix == ".pcraft":
             subprocess.Popen([str(Path(CLI).with_name("photocraft.exe")), str(self.files[1])])
         else:
             self.status.configure(text="Zuerst eine Karte mit PhotoCraft-Projekt exportieren.")
@@ -602,7 +610,7 @@ class Studio:
         self.generation += 1
         self.files = paths
         self.status.configure(text="Gespeichert   ·   " + paths[0].name)
-        self.title.configure(text="EXPORT   /   PNG")
+        self.title.configure(text="EXPORT   /   PNG + PDF")
         with Image.open(paths[0]) as im:
             self.notice.configure(
                 text=f"{im.width} × {im.height} px   ·   {round(im.info['dpi'][0])} ppi"
@@ -654,6 +662,7 @@ def main():
             args.dpi,
             args.upscale,
             1 if args.back else side,
+            pdf=not args.png_only,
         )
     except Exception as exc:
         parser.exit(1, f"{exc}\n")

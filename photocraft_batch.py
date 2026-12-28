@@ -2,17 +2,17 @@
 
 import json
 import re
-import subprocess
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from zipfile import is_zipfile
 
 from PIL import Image
 
 from photocraft_catalog import face, printing, resolve
-from photocraft_engine import CLI, render
+from photocraft_engine import render, session
 from photocraft_sheets import SheetWriter, geometry, SLOTS
 
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"}
@@ -49,7 +49,7 @@ class Result:
         return sum("Platz" in r for r in self.records)
 
 
-def scan(folder, recursive=False):
+def scan(folder, recursive=False, rerender=False):
     """Use a stable snapshot. Ignore generated job folders and project companions."""
     folder = Path(folder)
     if not folder.is_dir():
@@ -78,13 +78,30 @@ def scan(folder, recursive=False):
     paths = sorted(walk(folder), key=key)
     pairs = {}
     for p in paths:
-        if p.suffix.lower() in {".pcraft", ".png"}:
+        if p.suffix.lower() in {".pcraft", ".png", ".pdf"}:
             pairs.setdefault(p.with_suffix(""), {})[p.suffix.lower()] = p
     ignore = set()
     for pair in pairs.values():
-        if len(pair) == 2:
-            png, project = pair[".png"], pair[".pcraft"]
-            ignore.add(png if project.stat().st_mtime > png.stat().st_mtime + 2 else project)
+        if len(pair) < 2:
+            continue
+        # A newly edited sibling wins. Prefer the PDF for simultaneous exports.
+        newest = max(p.stat().st_mtime for p in pair.values())
+        if rerender and ".png" in pair:
+            chosen = pair[".png"]
+        else:
+            candidates = [
+                pair[s]
+                for s in (".pdf", ".pcraft", ".png")
+                if s in pair and newest - pair[s].stat().st_mtime <= 2
+            ]
+            chosen = candidates[0]
+            if (
+                chosen.suffix.lower() == ".pcraft"
+                and len(candidates) > 1
+                and not is_zipfile(chosen)
+            ):
+                chosen = candidates[1]
+        ignore.update(p for p in pair.values() if p != chosen)
     return [p for p in paths if p not in ignore]
 
 
@@ -104,7 +121,7 @@ def destination(target):
     raise FileExistsError(str(target))
 
 
-def export_ready(p, index, out, progress, record):
+def export_ready(p, index, out, progress, record, parts):
     ext = p.suffix.lower()
     if ext == ".pdf":
         record["Verfahren"] = "Einzel-PDF · unveränderte Farben"
@@ -112,17 +129,17 @@ def export_ready(p, index, out, progress, record):
     if ext == ".pcraft":
         progress("PhotoCraft-Projekt exportieren …")
         target = out / f"{index:04} - {p.stem[:84]}.png"
-        result = subprocess.run(
-            [CLI, "run", str(p), "--out", str(target)],
-            capture_output=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            timeout=600,
-        )
-        if result.returncode or not target.is_file():
-            raise ValueError(
-                "PhotoCraft-Export fehlgeschlagen. "
-                + result.stderr.decode("utf8", "replace")[-350:]
-            )
+        from photocraft_pdf import capture
+
+        with TemporaryDirectory(dir=out) as folder:
+            dest = Path(folder)
+            with session(p, p, dest) as rpc:
+                rpc("doc.open", path=str(p.resolve()))
+                rpc("doc.save", path=str(dest / target.name))
+                bg, data = capture(rpc, dest, None, progress)
+            bg.rename(parts[0])
+            parts[1].write_bytes(data)
+            (dest / target.name).rename(target)
         record["Verfahren"] = "Projekt exportiert"
         return target
     record["Verfahren"] = "Fertige Karte"
@@ -268,9 +285,9 @@ def plan(p, opt):
     return Entry(p, card, side, art, reason)
 
 
-def prepare(entry, index, out, opt, progress, record, check):
+def prepare(entry, index, out, opt, progress, record, check, parts):
     if not entry.card:
-        source = export_ready(entry.path, index, out, progress, record)
+        source = export_ready(entry.path, index, out, progress, record, parts)
         if entry.reason == "Original beibehalten":
             record["Verfahren"] = entry.reason
         return source
@@ -287,23 +304,19 @@ def prepare(entry, index, out, opt, progress, record, check):
             break
         suffix = max(2, suffix + 1)
 
-    def details(message):
-        if "Textebenen" in message or "gerastert" in message:
-            record["Schrift"] = message
-        progress(message)
-
     return render(
         card,
         None,
         art,
         target,
         layered=opt.layered,
-        progress=details,
+        progress=progress,
         dpi=opt.dpi,
         upscale=opt.upscale,
         side=side,
         folder=opt.templates,
         bleed=opt.bleed,
+        print_parts=parts,
     )[0]
 
 
@@ -335,16 +348,25 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
 
                     def progress(message):
                         check()
+                        if message.startswith("Im PDF gerastert"):
+                            record["Rasterebenen"] = message
+                        elif "Textebenen" in message or "gerastert" in message:
+                            record["Schrift"] = message
                         notify(i, message)
 
                     progress("Prüfen …")
                     try:
                         entry = path if isinstance(path, Entry) else plan(p, opt)
-                        source = prepare(entry, i + 1, out, opt, progress, record, check)
+                        parts = (Path(temp) / f"{i}-base.png", Path(temp) / f"{i}-type.pdf")
+                        source = prepare(entry, i + 1, out, opt, progress, record, check, parts)
                         if source != p:
                             record["Export"] = source.name
                         progress("A4 aufbereiten …")
-                        ppi = sheet.append(source)
+                        if parts[1].exists():
+                            ppi = sheet.append(*parts)
+                            parts[0].unlink()
+                        else:
+                            ppi = sheet.append(source)
                         pos = len(sheet.items) - 1
                         record["Platz"] = f"Bogen {pos // SLOTS + 1} · Platz {pos % SLOTS + 1}"
                         if ppi:

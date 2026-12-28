@@ -203,6 +203,29 @@ def frame_layers(frame, ub, land, legend):
     return "Gold" if gold else pinlines, restore
 
 
+def wants_divider(card, rules, flavor):
+    return bool(
+        rules.strip()
+        and flavor.strip()
+        and card.get("frame", "2015") not in {"1993", "1997", "2003", "future"}
+    )
+
+
+def divider_offset(info, boundary, bounds):
+    """Match the PSD divider to the reflowed text, including wrapped rules."""
+    before = [line for line in info["lines"] if line["end"] <= boundary]
+    after = [line for line in info["lines"] if line["start"] >= boundary]
+    if not before or not after:
+        return None
+    left, right = before[-1], after[0]
+    # The font descent includes unused space. Balance the visual gap
+    # between the rules baseline and the ascenders of the italic line.
+    center = (left["baseline"] + 0.15 * left["descent"] + right["baseline"] - right["ascent"]) / 2
+    matrix = info["transform"]
+    _, dy, _, dh = bounds
+    return round(matrix[5] + matrix[3] * center - dy - dh / 2)
+
+
 def compose(rpc, card, art, template, dpi, icon_file):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
@@ -384,6 +407,14 @@ def compose(rpc, card, art, template, dpi, icon_file):
             runs.append(dict(start=len(text), end=len(text) + len(flavor), italic=True))
             text += flavor
         info = cmd("type.edit", layer=body, text=text, runs=runs)
+        divider = next((item for item in labels if item["name"] == "Divider"), None)
+        separate = bool(divider and not classic and wants_divider(card, rules, flavor))
+        if divider:
+            cmd("layer.setProps", layers=[divider["id"]], visible=separate)
+        if separate:
+            boundary = len(text) - len(flavor)
+            cmd("type.setStyle", layer=body, range=[boundary, len(text)], spaceBefore=4.2)
+            info = cmd("type.info", layer=body)
         top, bottom = by + 40, by + bh - 45
         if not classic and (pt or template.startswith("mdfc-")):
             bottom -= 160
@@ -403,6 +434,18 @@ def compose(rpc, card, art, template, dpi, icon_file):
         else:
             raise ValueError("Text passt nicht vollständig in das Textfeld.")
         cmd("type.edit", layer=body, move=[0, round((top + bottom - y0 - y1) / 2)])
+        if separate:
+            info = cmd("type.info", layer=body)
+            offset = divider_offset(info, boundary, divider["bounds"])
+            if offset is not None:
+                cmd(
+                    "layer.translate",
+                    layer=divider["id"],
+                    dx=0,
+                    dy=offset,
+                )
+            else:
+                cmd("layer.setProps", layers=[divider["id"]], visible=False)
 
     layers = outer
     x, y, w, h = child(layers, "Art Frame")["bounds"]
@@ -597,6 +640,8 @@ def render(
     side=0,
     folder=None,
     bleed=True,
+    pdf=True,
+    print_parts=None,
 ):
     if dpi not in range(300, 2401) or upscale not in UPSCALE_MODES:
         raise ValueError("Auflösung oder Upscaler ungültig.")
@@ -611,12 +656,15 @@ def render(
     if output.suffix.lower() != ".png":
         raise ValueError("Das Ausgabeziel muss eine PNG-Datei sein.")
     targets = [output] + ([output.with_suffix(".pcraft")] if layered else [])
+    if pdf and print_parts is None:
+        targets.append(output.with_suffix(".pdf"))
     for path in targets:
         if path.exists():
             raise FileExistsError(f"Ausgabe existiert bereits – {path}")
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         dest = Path(temp)
+        icon_file = None
         if template:
             progress("Set-Symbol und Illustration …")
             icon_file = symbol(card, dest)
@@ -661,10 +709,21 @@ def render(
                     ),
                 )
             for target in reversed(targets):
+                if target.suffix == ".pdf":
+                    continue
                 progress(f"Speichere {target.name} …")
                 result = rpc("doc.save", path=str(dest / target.name))
                 if target.suffix == ".pcraft" and result.get("warnings"):
                     raise RuntimeError(str(result["warnings"]))
+            if pdf:
+                from photocraft_pdf import capture, save_card
+
+                background, overlay = capture(rpc, dest, icon_file, progress)
+                if print_parts is None:
+                    save_card(dest / targets[-1].name, background, overlay)
+                else:
+                    background.rename(print_parts[0])
+                    print_parts[1].write_bytes(overlay)
         with Image.open(dest / output.name) as im:
             if im.size != (width, height) or abs(im.info.get("dpi", (0,))[0] - dpi) > 0.1:
                 raise ValueError("Unerwartete Ausgabegröße oder Auflösung.")

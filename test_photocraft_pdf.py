@@ -1,0 +1,139 @@
+"""Hybrid card and sheet tests, without a running PhotoCraft instance."""
+
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from PIL import Image
+from pypdf import PdfReader
+
+from photocraft_batch import scan
+from photocraft_engine import divider_offset, wants_divider
+from photocraft_pdf import capture, save_card, typeface
+from photocraft_sheets import MM, SheetWriter, card_pdf
+
+
+class HybridTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.hidden = []
+        self.style = dict(
+            font_family="Plantin MT Pro",
+            weight=400,
+            italic=False,
+            size_pt=8,
+            horizontal_scale=1,
+            vertical_scale=1,
+            baseline_shift_pt=0,
+            color={"c": [0, 0, 0]},
+        )
+
+    def rpc(self, method, **kw):
+        if method == "doc.inspect":
+            return dict(
+                width=630,
+                height=880,
+                layers=[
+                    dict(kind="Type", id=2, name="Hidden", visible=False, opacity=1),
+                    dict(kind="Type", id=1, name="Name", visible=True, opacity=1),
+                ],
+            )
+        if method == "doc.save":
+            Image.new("RGB", (630, 880), "white").save(kw["path"])
+            return
+        command, params = kw["command"], kw["params"]
+        if command == "type.info":
+            return dict(
+                text="Sol Ring",
+                transform=[1, 0, 0, 1, 20, 50],
+                orientation="Horizontal",
+                pxPerPt=3,
+                lines=[dict(start=0, end=8, x0=0, baseline=0)],
+                runs=[dict(start=0, end=8, style=self.style)],
+            )
+        if command == "type.caret":
+            return dict(
+                segment=[
+                    [20 + typeface(self.style).stringWidth("Sol Ring"[: params["index"]], 24), 50]
+                ]
+            )
+        if command == "layer.setProps":
+            self.assertFalse(params["visible"])
+            self.hidden.extend(params["layers"])
+            return
+        self.fail(command)
+
+    def test_divider_requires_both_sections(self):
+        for frame, rules, flavor, expected in [
+            ("2015", "Add mana.", "A story.", True),
+            ("2015", "Add mana.", " ", False),
+            ("2015", "", "A story.", False),
+            ("1997", "Add mana.", "A story.", False),
+        ]:
+            self.assertEqual(wants_divider({"frame": frame}, rules, flavor), expected)
+
+    def test_divider_follows_last_wrapped_rules_line(self):
+        lines = [
+            dict(start=i * 10, end=i * 10 + 9, baseline=y, descent=20, ascent=70)
+            for i, y in enumerate([80, 180, 325, 425])
+        ]
+        info = dict(lines=lines, transform=[1, 0, 0, 2, 20, 400])
+        bounds = [20, 900, 360, 16]
+        self.assertEqual(divider_offset(info, 20, bounds), -70)
+        self.assertIsNone(divider_offset(info, 40, bounds))
+
+    def test_selectable_and_embedded(self):
+        bg, overlay = capture(self.rpc, self.root, None, lambda m: None)
+        self.assertEqual(self.hidden, [1])
+        pdf = self.root / "Sol Ring.pdf"
+        save_card(pdf, bg, overlay)
+        page = card_pdf(pdf)
+        self.assertIn("Sol Ring", page.extract_text())
+        self.assertAlmostEqual(float(page.trimbox.width) / MM, 63, places=4)
+        self.assertAlmostEqual(float(page.trimbox.height) / MM, 88, places=4)
+        fonts = page["/Resources"]["/Font"].values()
+        self.assertTrue(
+            any(
+                "/ToUnicode" in f.get_object() and "/FontFile2" in f.get_object()["/FontDescriptor"]
+                for f in fonts
+            )
+        )
+
+    def test_selectable_on_multiple_sheets(self):
+        bg, overlay = capture(self.rpc, self.root, None, lambda m: None)
+        text = self.root / "type.pdf"
+        text.write_bytes(overlay)
+        writer = SheetWriter(self.root, vinyl=True, gap=1.5)
+        for _ in range(10):
+            writer.append(bg, text)
+        out = self.root / "A4.pdf"
+        writer.save(out)
+        reader = PdfReader(out)
+        self.assertEqual([p.extract_text().count("Sol Ring") for p in reader.pages], [9, 1])
+        self.assertIn(b"0.075 w", reader.pages[0].get_contents().get_data())
+
+    def test_unknown_font_stays_in_background(self):
+        self.style["font_family"] = "Unknown"
+        messages = []
+        capture(self.rpc, self.root, None, messages.append)
+        self.assertFalse(self.hidden)
+        self.assertIn("Unknown".lower(), messages[0])
+
+    def test_companions_are_not_duplicate_cards(self):
+        png = self.root / "sol.png"
+        png.touch()
+        project = png.with_suffix(".pcraft")
+        with ZipFile(project, "w") as archive:
+            archive.writestr("manifest.json", "{}")
+        self.assertEqual(scan(self.root), [project])
+        pdf = png.with_suffix(".pdf")
+        pdf.touch()
+        self.assertEqual(scan(self.root), [pdf])
+        self.assertEqual(scan(self.root, rerender=True), [png])
+        stamp = pdf.stat().st_mtime + 10
+        os.utime(project, (stamp, stamp))
+        self.assertEqual(scan(self.root), [project])

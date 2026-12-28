@@ -206,8 +206,9 @@ class SheetWriter:
         self.vinyl = vinyl
         self.check = check
         self.items = []
+        self.overlays = {}
 
-    def append(self, path):
+    def append(self, path, overlay=None):
         path = Path(path)
         if path.suffix.lower() == ".pdf":
             card_pdf(path)
@@ -215,6 +216,8 @@ class SheetWriter:
             return None
         spool = self.directory / f"{len(self.items):06}.flate"
         dims = encode_image(path, spool, self.vinyl, self.check)
+        if overlay is not None:
+            self.overlays[spool] = overlay
         self.items.append((spool, dims))
         return dims[-1]
 
@@ -250,6 +253,24 @@ class SheetWriter:
         content = DecodedStreamObject()
         content.set_data(("\n".join(commands) + "\n").encode("ascii"))
         page[Name("/Contents")] = writer._add_object(content)
+        # Keep the large image disk-backed. Only the small text PDF enters
+        # pypdf's page merger, using the same placement as the background.
+        for i, (path, dims) in enumerate(items):
+            if path not in self.overlays:
+                continue
+            w, h, width, height, _ = dims
+            x, y = slot(i, self.gap)
+            overlay = PdfReader(io.BytesIO(self.overlays[path].read_bytes())).pages[0]
+            clip_x = max(0, (width - 63) / 2 - bleed) * w / width
+            clip_y = max(0, (height - 88) / 2 - bleed) * h / height
+            overlay.cropbox.lower_left = (clip_x, clip_y)
+            overlay.cropbox.upper_right = (w - clip_x, h - clip_y)
+            transform = (
+                Transformation()
+                .scale(width * MM / w, height * MM / h)
+                .translate((x + (63 - width) / 2) * MM, (297 - y - 44 - height / 2) * MM)
+            )
+            page.merge_transformed_page(overlay, transform, expand=False)
         for path, x, y in vectors:
             card = card_pdf(path)
             box = card.trimbox

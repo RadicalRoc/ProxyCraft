@@ -332,7 +332,7 @@ class BatchWindow:
         self.layered = toggle(r, ".pcraft", True)
         text(
             row(),
-            f"Neurendern mit {app.dpi.get()} ppi   ·   {self.lang.upper()}   ·   {app.up.get()}",
+            f"Hybrid-PDF · {app.dpi.get()} ppi   ·   {self.lang.upper()}   ·   {app.up.get()}",
             9,
         ).pack(side="left")
         r = row()
@@ -495,7 +495,11 @@ class BatchWindow:
         if self.busy:
             return
         try:
-            files = scan(self.source, self.recursive.get()) if self.source.is_dir() else []
+            files = (
+                scan(self.source, self.recursive.get(), rerender=self.mode.current() == 2)
+                if self.source.is_dir()
+                else []
+            )
         except OSError as exc:
             messagebox.showerror("Ordner", str(exc), parent=self.win)
             return
