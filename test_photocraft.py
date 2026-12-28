@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from photocraft import lookup, output_file
 from photocraft_catalog import face, features, resolve, template_spec
-from photocraft_engine import ROOT, child, get_frame_details, render, styled, validate
+from photocraft_engine import ROOT, child, frame_layers, get_frame_details, render, styled, validate
 
 
 class PhotoCraftTests(unittest.TestCase):
@@ -22,6 +22,35 @@ class PhotoCraftTests(unittest.TestCase):
         self.assertEqual(get_frame_details(self.card)["twins"], "Gold")
         self.card.update(type_line="Artifact", mana_cost="{2}")
         self.assertEqual(get_frame_details(self.card)["background"], "Artifact")
+
+    def test_universes_beyond_gold_and_split_crown(self):
+        for colors in ("UB", "BR", "UR"):
+            for kind in ("Legendary Creature", "Legendary Artifact Creature"):
+                with self.subTest(colors=colors, kind=kind):
+                    cost = "{2}" + "".join("{" + c + "}" for c in colors)
+                    frame = get_frame_details(dict(self.card, mana_cost=cost, type_line=kind))
+                    box, groups = frame_layers(frame, ub=True, land=False, legend=True)
+                    self.assertEqual(box, "Gold")
+                    self.assertEqual(frame["pinlines"], colors)
+                    self.assertCountEqual(
+                        groups, ["Name & Title Boxes", "Background", "Legendary Crown", "Border"]
+                    )
+
+    def test_universes_beyond_gold_exceptions(self):
+        dual = get_frame_details(dict(self.card, mana_cost="{U}{B}"))
+        hybrid = get_frame_details(dict(self.card, mana_cost="{U/B}{U/B}"))
+        self.assertEqual(frame_layers(dual, False, False, True), ("UB", []))
+        self.assertEqual(frame_layers(dual, True, True, False), ("UB", []))
+        self.assertEqual(frame_layers(hybrid, True, False, True), ("UB", []))
+        self.assertEqual(
+            frame_layers(dual, True, False, False), ("Gold", ["Background", "Name & Title Boxes"])
+        )
+        mono = get_frame_details(self.card)
+        self.assertEqual(frame_layers(mono, True, False, False), ("U", []))
+        self.assertEqual(
+            frame_layers(mono, True, False, True),
+            ("U", ["Name & Title Boxes", "Legendary Crown", "Border"]),
+        )
 
     def test_mana(self):
         text, runs = styled("Äther {2}{U}{W}, {T}")

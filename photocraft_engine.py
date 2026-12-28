@@ -187,6 +187,22 @@ def abilities(cmd, rpc, layers, card, rows, box):
             raise ValueError("Planeswalker-Fähigkeit zu lang. Originalansicht auswählen.")
 
 
+def frame_layers(frame, ub, land, legend):
+    """Select the combined textbox swatch separately from the legendary crown."""
+    pinlines = frame["pinlines"]
+    if not ub or land or frame["is_hybrid"]:
+        return pinlines, []
+    # In this PSD the split swatch paints the entire textbox and sides.
+    # Preserve the original pinlines for the separate crown group.
+    gold = frame["twins"] == "Gold"
+    restore = ["Background"] if gold else []
+    if legend or gold:
+        restore.append("Name & Title Boxes")
+    if legend:
+        restore.extend(["Legendary Crown", "Border"])
+    return "Gold" if gold else pinlines, restore
+
+
 def compose(rpc, card, art, template, dpi, icon_file):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
@@ -229,7 +245,14 @@ def compose(rpc, card, art, template, dpi, icon_file):
     else:
         choose("Background", frame["background"])
         choose("Name & Title Boxes", frame["twins"])
-        choose("Pinlines & Textbox", None if land else frame["pinlines"])
+        pinlines, restore = frame_layers(frame, ub, land, legend)
+        # Some Universes Beyond groups are visible but have zero opacity.
+        transparent = [
+            item["id"] for item in layers if item["name"] in restore and item["opacity"] == 0
+        ]
+        if transparent:
+            cmd("layer.setProps", layers=transparent, opacity=1.0, visible=True)
+        choose("Pinlines & Textbox", None if land else pinlines)
         if "Land Pinlines & Textbox" in roots:
             choose("Land Pinlines & Textbox", frame["pinlines"] if land else None)
         choose("PT Box", frame["twins"] if pt else None)

@@ -1,6 +1,8 @@
-# Proxyshop für PhotoCraft 0.3.1
+# Proxyshop für PhotoCraft 0.3.2
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
+
+**Goldrahmen in 0.3.2** – Bei mehrfarbigen Karten in der Vorlage `UniversesBeyond.psd` verwendet PhotoCraft die goldene Fläche für die Seiten und das Textfeld. Bei zweifarbigen legendären Karten bleibt die Krone zweifarbig. Hybridkarten und Länder behalten ihre bisherigen Farben. Bereits exportierte Bilder und Bögen lassen sich durch erneutes Rendern aktualisieren.
 
 ## Installation unter Windows
 

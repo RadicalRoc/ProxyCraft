@@ -53,7 +53,7 @@ def fetch(url, kind="json", age=86400):
     req = Request(
         url,
         headers={
-            "User-Agent": "ProxyshopPhotoCraft/0.3.1 (github.com/RadicalRoc/Proxyshop)",
+            "User-Agent": "ProxyshopPhotoCraft/0.3.2 (github.com/RadicalRoc/Proxyshop)",
             "Accept": "application/json" if kind == "json" else "*/*",
         },
     )
