@@ -1,6 +1,12 @@
-# Proxyshop für PhotoCraft 0.5.0
+# Proxyshop für PhotoCraft 0.5.1
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
+
+## Schriftbild in 0.5.1
+
+Bei modernen Standard- und Universes-Beyond-Karten gleicht die App Namen und Typzeile mit den Buchstabenkonturen auf dem Bild der gewählten Edition ab. Bei hinreichender Übereinstimmung korrigiert sie Breite, Höhe und Position der bearbeitbaren Schrift. Bei unsicherem Treffer bleibt die Vorlage maßgeblich. Das Protokoll nennt die angepassten Überschriften unter **Schriftmaße**.
+
+Der Regelsatz berücksichtigt kursive Fähigkeitswörter und Erinnerungstext auch um eingebettete Manasymbole herum. Bei passenden Zeilen wird die Schriftbreite um höchstens drei Prozent nachjustiert. Unbearbeitete englische Standard- und Universes-Beyond-Texte erhalten typografische Anführungszeichen und Apostrophe. Die App verwendet weiterhin die mitgelieferten Schriften Beleren Proxy und Plantin MT Pro. Abweichungen zur gedruckten Edition bleiben möglich. Für bereits exportierte Bilder die gewünschte Edition laden und **Karten neu rendern** wählen.
 
 ## ProxyCraft 0.5.0 · Druckbögen und Wendekarten
 

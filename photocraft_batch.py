@@ -554,6 +554,10 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
                             )
                         ):
                             record["Umbruch"] = message
+                        if message.startswith("Schrift nach Druckvorlage · "):
+                            record["Schriftmaße"] = ", ".join(
+                                filter(None, [record.get("Schriftmaße"), message.split(" · ")[-1]])
+                            )
                         if message.startswith("Im PDF gerastert"):
                             record["Rasterebenen"] = message
                         elif "Textebenen" in message or "gerastert" in message:

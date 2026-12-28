@@ -17,7 +17,7 @@ from photocraft_fullart import reconstruct, typeset
 from photocraft_psd import compact
 
 os.environ["PROXYSHOP_BACKEND"] = "photocraft"
-from src.enums.mtg import mana_symbol_map
+from src.enums.mtg import mana_symbol_map, non_italics_abilities
 from src.frame_logic import get_frame_details
 
 ROOT = Path(__file__).resolve().parent
@@ -118,6 +118,56 @@ def styled(text):
     return result, runs
 
 
+def printed_punctuation(text, card):
+    """Use typographic apostrophes and paired English quotation marks.
+    Each substitution is one codepoint so styled ranges stay valid.
+    """
+    if card.get("lang") != "en" or card.get("_custom_text"):
+        return text
+    text = re.sub(r"(?<=\w)'(?=\w)", "’", text)
+    return re.sub(r'"([^"\n]+)"', r"“\1”", text)
+
+
+def styled_rules(source):
+    """Style paragraphs before line matching. Keep mana runs disjoint."""
+    text, runs = styled(source)
+    slant = bytearray(len(text))
+
+    def mark(start, end):
+        slant[start:end] = b"\x01" * (end - start)
+
+    depth = 0
+    for i, c in enumerate(text):
+        if c == "(":
+            if depth == 0:
+                opening = i
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                mark(opening, i + 1)
+    # Ability and flavor words, including modal bullets, use Plantin Italic.
+    # Do not italicize a keyword cost or a dash in the middle of prose.
+    for m in re.finditer(r"^(?:(•) )?([^—\n]+?) — ", text, re.M):
+        label = m[2]
+        if (
+            label in non_italics_abilities
+            or label.isnumeric()
+            or "villainous" in label.lower()
+            or len(label) > 60
+            or re.search(r"[.:;!?]", label)
+            or (m[1] and not re.search(r"choose (?:one|two|three|any)|wähle", text, re.I))
+            or any(r["start"] < m.end(2) and r["end"] > m.start(2) for r in runs)
+        ):
+            continue
+        mark(*m.span(2))
+    for run in runs:
+        slant[run["start"] : run["end"]] = bytes(run["end"] - run["start"])
+    for match in re.finditer(rb"\x01+", slant):
+        runs.append(dict(start=match.start(), end=match.end(), italic=True))
+    return text, sorted(runs, key=lambda r: r["start"])
+
+
 def validate(card):
     if not isinstance(card, dict) or not card.get("name") or not card.get("type_line"):
         raise ValueError("Kartenname und Typzeile fehlen oder sind ungültig.")
@@ -168,7 +218,7 @@ def abilities(cmd, rpc, layers, card, rows, box):
         source = child(graphics, "Ability Text")["id"]
         layer = cmd("layer.duplicate", layer=source, name=f"Ability {i + 1}")["layer"]
         cmd("layer.setProps", layers=[layer], visible=True)
-        text, runs = styled(line)
+        text, runs = styled_rules(line)
         right = 2440 if i == len(rows) - 1 else 2860
         cmd("type.edit", layer=layer, text=text, runs=runs, box=[left, top, right - left, 1800])
         for step in range(19):
@@ -338,12 +388,17 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
     mana = label("Mana Cost", bool(cost))
     rules = card.get("printed_text", card.get("oracle_text", ""))
     flavor = card.get("flavor_text", "")
+    if ub or template.lower() == "normal":
+        rules = printed_punctuation(rules, card)
+        if flavor:
+            flavor = printed_punctuation(flavor, card)
+            card = dict(card, flavor_text=flavor)
     if pw:
         abilities(cmd, rpc, outer, card, rows, child(labels, "Textbox Reference")["bounds"])
         rules = flavor = ""
     if template == "mutate":
         ability, _, rules = rules.partition("\n")
-        text, runs = styled(ability)
+        text, runs = styled_rules(ability)
         layer = label("Mutate")
         mx, my, mw, mh = child(labels, "Mutate Reference")["bounds"]
         cmd("type.edit", layer=layer, text=text, runs=runs, box=[mx + 42, my + 30, mw - 84, 1200])
@@ -387,6 +442,17 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
             if cmd("type.info", layer=layer)["bounds"][2] > right:
                 raise ValueError(f"Text läuft über – {text}")
 
+        if ub or template.lower() == "normal":
+            from photocraft_wrap import fit_headline
+
+            current = cmd("type.info", layer=layer)
+            if layer == typ and icon_file:
+                with Image.open(icon_file) as icon:
+                    ink_width = 0.96 * min(sw, sh * icon.width / icon.height)
+                right = sx + (sw - ink_width) / 2 - 24
+            if fit_headline(cmd, layer, current, card, "name" if layer == name else "type", right):
+                progress("Schrift nach Druckvorlage · " + ("Name" if layer == name else "Typzeile"))
+
     right = 2870
     if cost:
         text, runs = styled(cost)
@@ -400,7 +466,7 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
             raise ValueError("Stärke/Widerstand passt nicht in die Vorlage.")
 
     if rules or flavor:
-        text, runs = styled(rules)
+        text, runs = styled_rules(rules)
         if flavor:
             if text:
                 text += "\n"

@@ -4,7 +4,7 @@ import io
 import re
 from dataclasses import dataclass
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from photocraft_catalog import fetch, np
 from photocraft_pdf import font_file
 
@@ -188,6 +188,101 @@ def recover(text, runs, rows, card):
     return None
 
 
+def headline_fit(reference, info, kind, cmd, layer):
+    """Match the Beleren outline against the actual printed title or type line.
+    Coordinates below are in the 744 x 1040 trimmed reference, not PSD pixels.
+    """
+    from photocraft_catalog import ROOT, cv2
+
+    if len(info["lines"]) != 1 or len(info["runs"]) != 1 or len(info["text"]) < 3:
+        return None
+    style = info["runs"][0]["style"]
+    if style["font_family"].lower() != "beleren proxy" or style["italic"]:
+        return None
+    a, b, c, d, x, y = info["transform"]
+    if b or c or a <= 0 or d <= 0 or not info["text"].strip():
+        return None
+    baseline = (y + d * info["lines"][0]["baseline"] - 144) / 4
+    left, top, right, bottom = info["bounds"]
+    start = (left - 144) / 4
+    w = (right - left) / 4
+    h = (bottom - top) / 4
+    if not (
+        55 <= start <= 70
+        and 36 <= w <= 630
+        and 14 <= h <= 48
+        and abs(baseline - (92 if kind == "name" else 626)) <= 9
+    ):
+        return None
+    # Use PhotoCraft's shaped positions, including kerning. The default
+    # Pillow layout engine on Windows may not have HarfBuzz available.
+    font = ImageFont.truetype(
+        str(ROOT / "fonts" / "BelerenProxy-Bold.ttf"),
+        round(style["size_pt"] * info["pxPerPt"] * d * style["vertical_scale"]),
+    )
+
+    mask = Image.new("L", (round(4 * w) + 120, round(4 * h) + 90))
+    draw = ImageDraw.Draw(mask)
+    ratio = a * style["horizontal_scale"] / (d * style["vertical_scale"])
+    for i, char in enumerate(info["text"]):
+        caret = cmd("type.caret", layer=layer, index=i)["segment"][0][0]
+        draw.text(
+            (40 + (caret - left) / ratio, 40 + y - top), char, font=font, fill=255, anchor="ls"
+        )
+    if not mask.getbbox():
+        return None
+    mask = np.array(mask.crop(mask.getbbox()))
+
+    def match(width, height):
+        model = cv2.resize(mask, (width, height), interpolation=cv2.INTER_AREA)
+        x0 = round(start) - 7
+        y0 = round((top - 144) / 4) - 8
+        window = reference[y0 : y0 + height + 15, x0 : x0 + width + 15]
+        score = cv2.matchTemplate(window, model, cv2.TM_CCOEFF_NORMED)
+        _, quality, _, (u, v) = cv2.minMaxLoc(score)
+        return quality, width, height, u + x0, v + y0
+
+    best = max(match(n, round(h)) for n in range(round(w * 0.94), round(w * 1.06) + 1))
+    best = max(match(best[1], n) for n in range(round(h * 0.93), round(h * 1.08) + 1))
+    quality, width, height, u, v = best
+    if quality < 0.76 or abs(u - start) > 5 or abs(v - (top - 144) / 4) > 6:
+        return None
+    return width / w, height / h, u, v
+
+
+def fit_headline(cmd, layer, info, card, kind, limit):
+    if card.get("_custom_text") or card.get("frame") != "2015":
+        return False
+    urls = card.get("image_uris", {})
+    url = urls.get("png") or urls.get("large")
+    if not url:
+        return False
+    try:
+        with Image.open(io.BytesIO(fetch(url, "png", 30 * 86400))) as pic:
+            if pic.width < 600 or abs(pic.width / pic.height - 744 / 1040) > 0.008:
+                return False
+            ref = 255 - np.asarray(pic.convert("L").resize((744, 1040)))
+        fit = headline_fit(ref, info, kind, cmd, layer)
+    except (OSError, ValueError):
+        return False
+    if not fit:
+        return False
+    sx, sy, u, v = fit
+    style = info["runs"][0]["style"]
+    h = style["horizontal_scale"] * 100
+    vertical = style["vertical_scale"] * 100
+    cmd("type.setStyle", layer=layer, horizontalScale=h * sx, verticalScale=vertical * sy)
+    new = cmd("type.info", layer=layer)
+    x0, y0, x1, y1 = new["bounds"]
+    dx = round(144 + 4 * u - x0)
+    dy = round(144 + 4 * v - y0)
+    if x1 + dx > limit or len(new["lines"]) != 1 or abs(dx) > 24 or abs(dy) > 30:
+        cmd("type.setStyle", layer=layer, horizontalScale=h, verticalScale=vertical)
+        return False
+    cmd("type.edit", layer=layer, move=[dx, dy])
+    return True
+
+
 def apply_plan(cmd, body, plan, runs, box, creature):
     """Use one editable paragraph layer. Never change characters or run offsets."""
     text = plan.text
@@ -220,9 +315,32 @@ def apply_plan(cmd, body, plan, runs, box, creature):
         if [l["start"] for l in lines] != starts or lines[-1]["end"] != len(text):
             continue
         a, _, _, d, x, y = info["transform"]
+        # Refine the average advance from the actual shaped lines. Ignore
+        # short lines and outliers (mana, Oracle substitutions, P/T cutouts).
+        ratios = [
+            (row.width - 3) * 4 / (a * (line["x1"] - line["x0"]))
+            for row, line in zip(rows, lines)
+            if row.width > 300 and line["x1"] - line["x0"] > 0
+        ]
+        if len(ratios) >= 2 and scale == 100:
+            factor = float(np.median(ratios))
+            if 0.97 <= factor <= 1.03 and abs(factor - 1) > 0.004:
+                cmd("type.setStyle", layer=body, horizontalScale=100 * factor)
+                adjusted = cmd("type.info", layer=body)
+                trial = adjusted["lines"]
+                if (
+                    [l["start"] for l in trial] == starts
+                    and trial[-1]["end"] == len(text)
+                    and adjusted["bounds"][2] - adjusted["bounds"][0] <= bw - 42
+                ):
+                    info, lines = adjusted, trial
+                else:
+                    cmd("type.setStyle", layer=body, horizontalScale=scale)
         x0, y0, x1, y1 = info["bounds"]
         dx = round(144 + 4 * 65 - x - a * lines[0]["x0"])
-        dy = round(144 + 4 * rows[0].baseline - y - d * lines[0]["baseline"])
+        # The 88 mm trim starts at y=141.5. ink_rows includes the
+        # antialiased edge below the visual baseline in a 1040 px scan.
+        dy = round(141.5 + 4157 / 1040 * (rows[0].baseline - 0.5) - y - d * lines[0]["baseline"])
         dx = min(dx, round(bx + bw - 36 - x1))
         if x0 + dx < bx + 6 or y1 - y0 > bh - 28:
             continue

@@ -287,7 +287,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.5.0")
+        win.title("ProxyCraft   ·   Druckbögen   /   0.5.1")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -302,7 +302,7 @@ class BatchWindow:
         button(header, "Einzelkarte  ↗", self.single).pack(side="right")
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
-        text(header, "PhotoCraft    0.5.0", 9, False, "#aac8cf").pack(side="right", padx=18)
+        text(header, "PhotoCraft    0.5.1", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)

@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.5.0. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.5.1. German desktop and command line."""
 
 import argparse
 import io
@@ -52,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("ProxyCraft  /  Einzelkarte  0.5.0")
+        root.title("ProxyCraft  /  Einzelkarte  0.5.1")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -130,7 +130,7 @@ class Studio:
 
         head = row()
         caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.5.0", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.5.1", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")

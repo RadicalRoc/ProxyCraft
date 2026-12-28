@@ -5,11 +5,86 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from photocraft_engine import styled
-from photocraft_wrap import Row, ink_rows, match_lines, printing_plan, flavor_plan, recover
+from photocraft_engine import styled, styled_rules, printed_punctuation
+from photocraft_wrap import (
+    headline_fit,
+    Row,
+    ink_rows,
+    match_lines,
+    printing_plan,
+    flavor_plan,
+    recover,
+)
 
 
 class WrapTests(unittest.TestCase):
+    def test_ability_and_reminder_runs_do_not_cover_mana(self):
+        text, runs = styled_rules("Photographic Reflexes — Draw a card.\nFlying (Pay {U} to draw.)")
+        self.assertEqual(
+            [text[r["start"] : r["end"]] for r in runs if r["italic"]],
+            ["Photographic Reflexes", "(Pay ", " to draw.)"],
+        )
+        self.assertEqual(
+            "".join(text[r["start"] : r["end"]] for r in runs if r.get("font") == "Proxyglyph"),
+            "ou",
+        )
+        self.assertTrue(all(b["start"] >= a["end"] for a, b in zip(runs, runs[1:])))
+
+    def test_bullets_and_upright_exceptions(self):
+        text, runs = styled_rules(
+            "Choose one —\n• Sell Contraband — Draw a card.\nBoast — {1}: Draw.\nChannel — {U}, Discard this card: Draw."
+        )
+        self.assertEqual(
+            [text[r["start"] : r["end"]] for r in runs if r["italic"]],
+            ["Sell Contraband", "Channel"],
+        )
+        self.assertEqual(styled_rules("I: Do this — or that.")[1], [])
+
+    def test_smart_quotes_keep_character_offsets(self):
+        s = '"We can’t," she said. "It\'s over."'
+        self.assertEqual(
+            printed_punctuation(s, {"lang": "en"}), "“We can’t,” she said. “It’s over.”"
+        )
+        for c in ({"lang": "de"}, {"lang": "en", "_custom_text": True}):
+            self.assertEqual(printed_punctuation(s, c), s)
+
+    def test_headline_recovers_position_and_rejects_empty_scan(self):
+        from photocraft_catalog import ROOT, np
+        from PIL import ImageFont
+
+        font = ImageFont.truetype(str(ROOT / "fonts" / "BelerenProxy-Bold.ttf"), 157)
+        word = "Sol Ring"
+        info = dict(
+            text=word,
+            lines=[dict(baseline=0)],
+            runs=[
+                dict(
+                    style=dict(
+                        font_family="Beleren Proxy",
+                        italic=False,
+                        horizontal_scale=1,
+                        vertical_scale=1,
+                        size_pt=9.42,
+                    )
+                )
+            ],
+            transform=[1, 0, 0, 1, 386, 512],
+            bounds=[392, 396, 955, 544],
+            pxPerPt=100 / 6,
+        )
+
+        def caret(command, layer, index):
+            return dict(segment=[[386 + font.getlength(word[:index]), 512]])
+
+        ref = Image.new("L", (2976, 4160))
+        self.assertIsNone(headline_fit(np.asarray(ref.resize((744, 1040))), info, "name", caret, 1))
+        ImageDraw.Draw(ref).text((252, 364), word, font=font, fill=255, anchor="ls")
+        sx, sy, u, v = headline_fit(np.asarray(ref.resize((744, 1040))), info, "name", caret, 1)
+        self.assertAlmostEqual(u, 64, delta=1)
+        self.assertAlmostEqual(v, 62, delta=1)
+        self.assertAlmostEqual(sx, 1, delta=0.03)
+        self.assertAlmostEqual(sy, 1, delta=0.04)
+
     def test_sol_ring_frc_21(self):
         # Measured row widths from this printing. In particular the last
         # line begins with "way," even though that word fits on line two.
