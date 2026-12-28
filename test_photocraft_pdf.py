@@ -115,6 +115,8 @@ class HybridTests(unittest.TestCase):
         reader = PdfReader(out)
         self.assertEqual([p.extract_text().count("Sol Ring") for p in reader.pages], [9, 1])
         self.assertIn(b"0.075 w", reader.pages[0].get_contents().get_data())
+        self.assertIn(b"1 G 0.10 w", reader.pages[0].get_contents().get_data())
+        self.assertNotIn(b"1 G 0.10 w", reader.pages[1].get_contents().get_data())
 
     def test_mana_cost_and_set_art_stay_in_background(self):
         def rpc(method, **kw):

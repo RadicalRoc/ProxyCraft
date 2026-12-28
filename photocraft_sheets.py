@@ -10,6 +10,7 @@ from photocraft_catalog import np
 from PIL import Image, ImageCms, ImageOps
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import (
+    ArrayObject,
     DecodedStreamObject,
     DictionaryObject,
     NameObject as Name,
@@ -201,6 +202,35 @@ def marks(count, gap):
     return lines + ["Q"]
 
 
+def inner_ticks(count, gap):
+    """White trim ticks in millimetres, only at actual neighbouring cards."""
+    # Move the strokes out into the printed bleed as space becomes available.
+    # Shared cuts use one pair of ticks. With a gutter each edge gets its own.
+    outside = min(1.0, gap / 2)
+    inside = 1.15 - outside
+    for i in range(count):
+        x, y = slot(i, gap)
+        if i % 3 < 2 and i + 1 < count:
+            for edge in sorted({round(x + 63, 2), slot(i + 1, gap)[0]}):
+                yield edge, y - outside, edge, y + inside
+                yield edge, y + 88 - inside, edge, y + 88 + outside
+        if i + 3 < count:
+            for edge in sorted({round(y + 88, 2), slot(i + 3, gap)[1]}):
+                yield x - outside, edge, x + inside, edge
+                yield x + 63 - inside, edge, x + 63 + outside, edge
+
+
+def white_marks(count, gap):
+    """Opaque vector strokes on top of all images, type and imported PDFs."""
+    if count < 2:
+        return b""
+    width = 0.06 if 0 < gap <= 0.1 else 0.10
+    lines = [f"q {MM:.10f} 0 0 {-MM:.10f} 0 {A4[1]:.9f} cm 1 G {width:.2f} w 0 J"]
+    for x0, y0, x1, y1 in inner_ticks(count, gap):
+        lines.append(f"{x0:.2f} {y0:.2f} m {x1:.2f} {y1:.2f} l")
+    return ("\n".join(lines) + "\nS Q\n").encode("ascii")
+
+
 class SheetWriter:
     """One spool per job. A bad input never occupies a slot."""
 
@@ -286,6 +316,14 @@ class SheetWriter:
                 .translate(x * MM, (297 - y - 88) * MM)
             )
             page.merge_transformed_page(card, transform, expand=False)
+        if not back and len(items) > 1:
+            ticks = DecodedStreamObject()
+            ticks.set_data(white_marks(len(items), self.gap))
+            base = page.raw_get("/Contents")
+            streams = base.get_object()
+            layers = ArrayObject(streams if isinstance(streams, ArrayObject) else [base])
+            layers.append(writer._add_object(ticks))
+            page[Name("/Contents")] = layers
 
     def save(self, path, items=None, *, reverse=None, first=0):
         items = self.items if items is None else items

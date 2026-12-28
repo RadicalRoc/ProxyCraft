@@ -16,7 +16,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from photocraft_batch import EXPORTED, Entry, Options, plan, run, scan, restore_choices, Stopped
 from photocraft_catalog import face, fetch, resolve, search
-from photocraft_sheets import cuts, slot, reverse_slot, DUPLEX_GAP
+from photocraft_sheets import cuts, slot, reverse_slot, DUPLEX_GAP, inner_ticks
 from photocraft_batch import modal, paired_face
 from photocraft_assets import UPSCALE_MODES
 
@@ -287,7 +287,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.5.1")
+        win.title("ProxyCraft   ·   Druckbögen   /   0.5.2")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -302,7 +302,7 @@ class BatchWindow:
         button(header, "Einzelkarte  ↗", self.single).pack(side="right")
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
-        text(header, "PhotoCraft    0.5.1", 9, False, "#aac8cf").pack(side="right", padx=18)
+        text(header, "PhotoCraft    0.5.2", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)
@@ -851,6 +851,19 @@ class BatchWindow:
                     canvas.create_line(
                         ox + x * k, oy + y * k, ox + (x + 3) * k, oy + y * k, fill="#89999e"
                     )
+        # Preview the same dark backing under the gutter strokes as in print.
+        if gap and not back:
+            bleed = min(1, gap / 2)
+            for pos in range(len(indices)):
+                x, y = slot(pos, gap)
+                canvas.create_rectangle(
+                    ox + (x - bleed) * k,
+                    oy + (y - bleed) * k,
+                    ox + (x + 63 + bleed) * k,
+                    oy + (y + 88 + bleed) * k,
+                    fill="black",
+                    outline="",
+                )
         for pos, i in enumerate(indices):
             a, b = slot(reverse_slot(pos) if back else pos, gap)
             x, y = round(ox + a * k), round(oy + b * k)
@@ -889,6 +902,12 @@ class BatchWindow:
                     y + h - 1,
                     outline="#de6425" if i in self.errors else "#40ffe2",
                     width=3,
+                )
+
+        if not back:
+            for x0, y0, x1, y1 in inner_ticks(len(indices), gap):
+                canvas.create_line(
+                    ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k, fill="white", width=1
                 )
 
     def show(self, page):

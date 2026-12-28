@@ -12,7 +12,17 @@ from pypdf import PdfReader, PdfWriter
 from photocraft_batch import Entry, Options, plan, run, scan
 from photocraft_engine import dimensions
 from photocraft_fullart import candidate, wrap
-from photocraft_sheets import A4, MM, SheetWriter, cuts, geometry, pixel_block, slot
+from photocraft_sheets import (
+    inner_ticks,
+    white_marks,
+    A4,
+    MM,
+    SheetWriter,
+    cuts,
+    geometry,
+    pixel_block,
+    slot,
+)
 
 
 class FolderTests(unittest.TestCase):
@@ -50,6 +60,36 @@ class FolderTests(unittest.TestCase):
             self.assertAlmostEqual(297 - y - 88, b)
         with self.assertRaises(ValueError):
             SheetWriter(self.root, gap=5)
+
+    def test_internal_cuts_are_on_shared_edges_only(self):
+        self.assertEqual(white_marks(1, 0), b"")
+        self.assertEqual(
+            list(inner_ticks(2, 0)), [(73.5, 16.5, 73.5, 17.65), (73.5, 103.35, 73.5, 104.5)]
+        )
+        self.assertEqual(len(list(inner_ticks(4, 0))), 6)
+        ticks = list(inner_ticks(9, 0))
+        self.assertEqual(len(ticks), 24)
+        self.assertEqual(
+            sum((x, y) == (73.5, 104.5) or (a, b) == (73.5, 104.5) for x, y, a, b in ticks), 4
+        )
+        for step in range(1, 41):
+            gap = step / 10
+            ticks = list(inner_ticks(9, gap))
+            self.assertEqual(len(set(ticks)), 48)
+            self.assertEqual({x for x, y, a, b in ticks if x == a}, set(cuts(9, gap)[0][1:-1]))
+            self.assertEqual({y for x, y, a, b in ticks if y == b}, set(cuts(9, gap)[1][1:-1]))
+            for x, y, a, b in ticks:
+                self.assertAlmostEqual(abs(x - a) + abs(y - b), 1.15)
+
+    def test_white_overlay_above_imported_pdf(self):
+        p = self.root / "import.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(63 * MM, 88 * MM)
+        writer.write(str(p))
+        result = run([p, self.card], self.root, Options(gap=0.3))
+        data = PdfReader(result.pdfs[0]).pages[0].get_contents().get_data()
+        self.assertTrue(data.endswith(white_marks(2, 0.3)))
+        self.assertIn(b"1 G 0.10 w", data)
 
     def test_trim_bleed(self):
         self.assertEqual(dimensions(2400, False), (5953, 8315))
@@ -193,6 +233,8 @@ class FolderTests(unittest.TestCase):
         front, back = (page.get_contents().get_data() for page in pages)
         self.assertIn(b"0.075 w", front)
         self.assertNotIn(b"0.075 w", back)
+        self.assertIn(b"1 G 0.10 w", front)
+        self.assertNotIn(b"1 G 0.10 w", back)
         self.assertIn(b"138.50 10.50 67.00 92.00 re W n", back)
         self.assertIn(b"138.50 102.50 67.00 92.00 re W n", back)
         self.assertIn("Platz 4 ↔ 6", result.records[-1]["Platz"])

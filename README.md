@@ -1,4 +1,8 @@
-# Proxyshop für PhotoCraft 0.5.1
+# Proxyshop für PhotoCraft 0.5.2
+
+## Schnittmarken in 0.5.2
+
+Zwischen benachbarten Karten zeigen kurze weiße Striche die Schnittkanten. Bei 0 mm Abstand entsteht an den inneren Kreuzungen ein gemeinsames Schnittkreuz. Mit Zwischenraum werden beide Schnittkanten separat markiert. Jeder Strich ist 1,15 mm lang und 0,10 mm breit, bei nur 0,1 mm Abstand 0,06 mm breit. Die grauen Außenmarken bleiben erhalten. Die weißen Marken erscheinen in der Vorschau und als Vektoren in der Druck-PDF. MDFC-Rückseiten bleiben frei von Marken.
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
 
