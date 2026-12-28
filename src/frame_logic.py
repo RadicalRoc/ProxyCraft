@@ -6,7 +6,13 @@ from functools import cached_property, cache
 from typing import Union, Iterable
 
 # Local Imports
-from src.cards import FrameDetails
+from src import PHOTOCRAFT
+
+if PHOTOCRAFT:
+    FrameDetails = dict
+else:
+    from src.cards import FrameDetails
+
 from src.enums.mtg import Rarity
 from src.enums.layers import LAYERS
 

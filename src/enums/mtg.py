@@ -6,7 +6,12 @@ import re
 from dataclasses import dataclass
 
 # Third Party Imports
-from omnitils.enums import StrConstant
+from src import PHOTOCRAFT
+
+if PHOTOCRAFT:
+    from enum import StrEnum as StrConstant
+else:
+    from omnitils.enums import StrConstant
 
 """
 * Card Layouts

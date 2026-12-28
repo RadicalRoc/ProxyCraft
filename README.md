@@ -1,3 +1,33 @@
+# Proxyshop for PhotoCraft · Preview
+
+This fork adds an independent **PhotoCraft** renderer and German desktop interface to [Investigamer/Proxyshop](https://github.com/Investigamer/Proxyshop). The original Photoshop entry point remains in `main.py`. The two backends run in separate processes. This preview uses Proxyshop’s frame logic, symbol table, fonts and normal PSD template.
+
+## Quick start on Windows
+
+1. Install PhotoCraft with its CLI (tested with 0.24.6), Python 3.11+ with Tk and Pillow (`python -m pip install Pillow`). Set `PHOTOCRAFT_CLI` to the CLI executable if it is outside Program Files and PATH.
+2. Install the Proxyshop fonts from `fonts/`, including Beleren Proxy, Plantin MT Pro and Proxyglyph. Supply your own Proxyshop `templates/normal.psd` (3264 × 4440 at 1200 ppi). Template and generated files stay local.
+3. Run `python photocraft.py`. Select **Karte erstellen** to test with the bundled fictional card. For a real job, choose local artwork and supply one card JSON or request a specific printing via **Set / Nr. / en or de**. The Scryfall request sends the edition, number and language. Images are never uploaded.
+4. Save the PNG for printing. Enable the project checkbox for a layered `.pcraft` with editable type. Each project can take hundreds of MB. Run only one render at a time on memory-constrained PCs.
+
+## Command line
+
+```powershell
+python photocraft.py --template templates/normal.psd --card photocraft_demo.json --art src/img/test.jpg --out out/demo.png
+python -m unittest -v test_photocraft
+```
+
+Append `--png-only` for a flat print file. Use `--folder` with the GUI to set a different output directory. Output includes the template bleed. Supply a separate illustration, not an already framed card. Art is scaled to cover the opening and centered. Full-size PNG resolution does not increase the native detail of low-resolution artwork.
+
+## Scope
+
+Supported in this preview are ordinary single-face cards on the standard template. The renderer selects frame colours, legendary crown and P/T, fits the name and typeline, reflows rules text, styles mana and italicises flavour. It uses printed text where provided, otherwise Oracle text. Set selection identifies the data source. It does not reconstruct the exact original typesetting, historical wording or variant frame. Review line breaks, unusual symbols, very long text and colours before printing. Set icons, artist and collector lines, alternate layouts, plugin automation and exact matching of special printings are out of scope for this version. The template's placeholder legal group is hidden. Respect the rights and attribution requirements of the artwork you use.
+
+The adapter opens a private PhotoCraft stdio session with restricted read and write folders and does not automate your open documents. The local demo and tests require no network. The original project and this source use the [MPL 2.0](LICENSE.md). Third-party assets retain their respective terms.
+
+---
+
+## Original Proxyshop documentation (Photoshop)
+
 <div align="center" markdown="1" style="font-size: large;">
 
 ![Showcase Image](src/img/cover-photo.png)
