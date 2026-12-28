@@ -1,12 +1,16 @@
 """Run with python -m unittest test_photocraft."""
 
 import json
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from PIL import Image
+
 from photocraft import lookup, output_file
+from photocraft_assets import UPSCALE_MODES, artwork
 from photocraft_catalog import face, features, resolve, template_spec
 from photocraft_engine import ROOT, child, frame_layers, get_frame_details, render, styled, validate
 
@@ -51,6 +55,43 @@ class PhotoCraftTests(unittest.TestCase):
             frame_layers(mono, True, False, True),
             ("U", ["Name & Title Boxes", "Legendary Crown", "Border"]),
         )
+
+    @patch("photocraft_assets.subprocess.run")
+    def test_upscayl_output_scale(self, run):
+        def simulate(args, **kwargs):
+            self.assertEqual(args[args.index("-z") + 1], "4")
+            scale = int(args[args.index("-s") + 1])
+            Image.new("RGB", (37 * scale, 21 * scale)).save(args[args.index("-o") + 1])
+            return subprocess.CompletedProcess(args, 0)
+
+        run.side_effect = simulate
+        self.assertEqual(next(iter(UPSCALE_MODES)), "auto")
+        with TemporaryDirectory() as tmp, patch("photocraft_assets.SETTINGS", {"upscayl": tmp}):
+            root = Path(tmp)
+            (root / "bin").mkdir()
+            (root / "bin/upscayl-bin.exe").touch()
+            art = root / "input.png"
+            Image.new("RGB", (37, 21)).save(art)
+            for mode, factor in (("auto", 2), ("2x", 2), ("4x", 4), ("off", 1)):
+                dest = root / mode
+                dest.mkdir()
+                result = artwork({}, art, dest, mode, 2400, lambda _: None)
+                with Image.open(result) as image:
+                    self.assertEqual(image.size, (37 * factor, 21 * factor))
+            self.assertEqual(run.call_count, 3)
+
+    def test_auto_skips_large_art_and_tolerates_missing_upscayl(self):
+        with TemporaryDirectory() as tmp, patch("photocraft_assets.SETTINGS", {"upscayl": tmp}):
+            dest = Path(tmp)
+            art = dest / "input.png"
+            Image.new("RGB", (800, 600)).save(art)
+            messages = []
+            self.assertEqual(artwork({}, art, dest, "auto", 300, messages.append), art)
+            self.assertFalse(messages)
+            self.assertEqual(artwork({}, art, dest, "auto", 2400, messages.append), art)
+            self.assertTrue(messages)
+            with self.assertRaises(ValueError):
+                artwork({}, art, dest, "2x", 2400, messages.append)
 
     def test_mana(self):
         text, runs = styled("Äther {2}{U}{W}, {T}")

@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.3.2. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.3.3. German desktop and command line."""
 
 import argparse
 import io
@@ -16,6 +16,7 @@ from PIL import Image, ImageTk
 
 from photocraft_catalog import face, fetch, label, locate, resolve
 from photocraft_catalog import printing as lookup
+from photocraft_assets import UPSCALE_MODES
 from photocraft_engine import CLI, ROOT, render, validate, dimensions
 from photocraft_fullart import candidate
 
@@ -32,6 +33,9 @@ def output_file(folder, card, dpi):
 
 
 class Studio:
+    def upscale_mode(self):
+        return tuple(UPSCALE_MODES)[self.up.current()]
+
     def __init__(self, root, folder, template=None):
         self.root = root
         self.root.option_add("*tearOff", False)
@@ -48,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("Proxyshop  /  PhotoCraft  0.3.2")
+        root.title("Proxyshop  /  PhotoCraft  0.3.3")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -126,7 +130,7 @@ class Studio:
 
         head = row()
         caption(head, "Proxyshop", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.3.2", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.3.3", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -199,7 +203,7 @@ class Studio:
         self.widgets.append((self.dpi, "normal"))
         self.update_dpi()
         r = row()
-        self.up = combo(r, ["Upscayl · Auto", "Upscayl · 4×", "KI aus"], 17)
+        self.up = combo(r, list(UPSCALE_MODES.values()), 18)
         self.up.pack(side="left")
         self.layered = tk.BooleanVar(value=True)
         project = tk.Checkbutton(
@@ -574,7 +578,7 @@ class Studio:
                 self.layered.get(),
                 self.messages.put,
                 dpi,
-                ("auto", "4x", "off")[self.up.current()],
+                self.upscale_mode(),
                 self.side.current(),
             )
             bleed = self.bleed.get()
@@ -623,7 +627,7 @@ def main():
     parser.add_argument("--art", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--dpi", type=int, default=1200)
-    parser.add_argument("--upscale", choices=["auto", "off", "4x"], default="auto")
+    parser.add_argument("--upscale", choices=tuple(UPSCALE_MODES), default="auto")
     parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()

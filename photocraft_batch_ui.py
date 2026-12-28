@@ -422,7 +422,7 @@ class BatchWindow:
             self.split.get(),
             a.dpi.get(),
             self.lang,
-            ("auto", "4x", "off")[a.up.current()],
+            a.upscale_mode(),
             self.layered.get(),
             a.templates,
             a.bleed.get(),

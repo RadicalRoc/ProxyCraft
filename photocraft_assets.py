@@ -5,10 +5,17 @@ import re
 import subprocess
 from pathlib import Path
 
+from photocraft_catalog import SETTINGS, api, cv2, fetch, np
+
 import resvg_py
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from photocraft_catalog import SETTINGS, api, cv2, fetch, np
+UPSCALE_MODES = {
+    "auto": "Upscayl · Auto 2×",
+    "2x": "Upscayl · 2×",
+    "4x": "Upscayl · 4×",
+    "off": "KI aus",
+}
 
 
 def symbol(card, dest):
@@ -62,19 +69,24 @@ def artwork(card, art, dest, mode, dpi, progress):
         oriented = im.getexif().get(274, 1) != 1
         if oriented or im.format not in ("JPEG", "PNG", "WEBP"):
             art = dest / "input.png"
-            ImageOps.exif_transpose(im).convert("RGB").save(art)
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im.save(art)
         w, h = im.size
     if mode == "off" or (mode == "auto" and min(w / 2552, h / 1856) >= min(1, dpi / 1200)):
         return art
     resources = Path(SETTINGS.get("upscayl", "upscayl/resources"))
     exe = resources / "bin/upscayl-bin.exe"
+    scale = 4 if mode == "4x" else 2
+    # High Fidelity computes a native 4x intermediate even for 2x output.
     if not exe.is_file() or w * h * 16 > 85_000_000:
-        if mode == "4x":
-            raise ValueError("Upscayl fehlt oder das 4×-Ergebnis würde 85 Megapixel überschreiten.")
+        if mode != "auto":
+            raise ValueError(
+                "Upscayl fehlt oder das interne 4×-Bild würde 85 Megapixel überschreiten."
+            )
         progress("PhotoCraft skaliert das Artwork ohne KI.")
         return art
-    progress("Upscayl · High Fidelity 4× …")
-    out = dest / "artwork-4x.png"
+    progress(f"Upscayl · High Fidelity · Ausgabe {scale}× …")
+    out = dest / f"artwork-{scale}x.png"
     try:
         job = subprocess.run(
             [
@@ -87,8 +99,10 @@ def artwork(card, art, dest, mode, dpi, progress):
                 resources / "models",
                 "-n",
                 "high-fidelity-4x",
-                "-s",
+                "-z",
                 "4",
+                "-s",
+                str(scale),
                 "-t",
                 "256",
                 "-f",
@@ -101,12 +115,12 @@ def artwork(card, art, dest, mode, dpi, progress):
         if job.returncode or not out.is_file():
             raise ValueError("Upscayl konnte das Bild nicht vergrößern.")
         with Image.open(out) as im:
-            if im.size != (4 * w, 4 * h):
+            if im.size != (scale * w, scale * h):
                 raise ValueError("Upscayl hat eine unerwartete Größe geliefert.")
             im.verify()
         return out
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        if mode == "4x":
+        if mode != "auto":
             raise
         progress("Upscayl war nicht verfügbar. PhotoCraft skaliert das Artwork.")
         return art

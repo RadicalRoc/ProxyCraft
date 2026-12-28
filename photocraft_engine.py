@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image, ImageOps
 
 from photocraft_catalog import face, locate, template_spec, type_label
-from photocraft_assets import art_window, artwork, reference, symbol
+from photocraft_assets import UPSCALE_MODES, art_window, artwork, reference, symbol
 from photocraft_fullart import reconstruct, typeset
 from photocraft_psd import compact
 
@@ -598,7 +598,7 @@ def render(
     folder=None,
     bleed=True,
 ):
-    if dpi not in range(300, 2401) or upscale not in {"off", "auto", "4x"}:
+    if dpi not in range(300, 2401) or upscale not in UPSCALE_MODES:
         raise ValueError("Auflösung oder Upscaler ungültig.")
     card = face(card, side)
     validate(card)

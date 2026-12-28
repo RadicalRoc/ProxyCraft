@@ -1,4 +1,4 @@
-# Proxyshop für PhotoCraft 0.3.2
+# Proxyshop für PhotoCraft 0.3.3
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
 
@@ -43,7 +43,7 @@ Eingaben sind PNG, JPEG, TIFF, BMP, WebP, einzelne Scryfall-Karten als JSON, Pho
 - **Erkennen** sucht anhand des Kartennamens. **Bild erkennen** vergleicht eine Illustration lokal mit einem Bildindex. Ein Dateiname im Format `Karte [SET] {123}.png` liefert direkt die Edition. **Als Motiv** setzt eine eigene Illustration bei der ausgewählten Karte ein.
 - Bei mehreren Drucken bevorzugt die Suche eine passende bearbeitbare Vorlage und reguläre Ausgaben, dann das Erscheinungsdatum. Bei gleichem Artwork in mehreren Sets bitte die Vorauswahl prüfen. Alternativ sind Setcode und Nummer direkt wählbar. Bei Doppelkarten eine Seite pro Export auswählen.
 - Die Vorschau zeigt vor dem Export die Referenz und danach das Ergebnis. In der automatischen Auswahl bestimmen Layout, Rahmengeneration, Effekte, Karten- und Editionstyp die Vorlage. Die App verwendet das lokale Set-Symbol in der passenden Seltenheit oder färbt die Scryfall-Silhouette ein.
-- **Upscayl · Auto** nutzt bei kleinen Motiven nach Möglichkeit das Modell High Fidelity 4× aus Upscayl 2.15. **KI aus** deaktiviert die KI-Vergrößerung. Die automatische Variante kann auf normale Skalierung zurückfallen. KI kann Bilddetails verändern.
+- **Upscayl · Auto 2×** vergrößert kleine Illustrationen auf die doppelte Breite und Höhe. Große Bilder bleiben unverändert. Bei fehlendem Upscayl oder Fehlern übernimmt PhotoCraft die Skalierung. **Upscayl · 2×** und **Upscayl · 4×** erzwingen den jeweiligen Faktor. **KI aus** deaktiviert die KI-Vergrößerung. Auf der Kommandozeile stehen `--upscale auto`, `2x`, `4x` und `off` zur Wahl. High Fidelity in Upscayl 2.15 rechnet intern mit 4× und gibt das Bild im gewählten Maßstab aus. Die Auflösung der Karte bleibt unabhängig davon einstellbar. KI kann Bilddetails verändern.
 - Der Regler verändert Pixelzahl und Auflösungsangabe bei konstantem Druckformat. Mit Beschnitt gilt die bisherige Größe. 1200 ppi ergeben 3264 × 4440 Pixel, 2400 ppi ergeben 6528 × 8880 Pixel. Die tatsächliche Druckerauflösung hängt vom Gerät ab. Außerhalb von 1200 ppi werden die Rahmenschichten für die Skalierung zusammengefasst. Texte bleiben bei unterstützten PSDs als Textebenen erhalten. Die PNG-Datei ist immer flach.
 - Das optionale PhotoCraft-Projekt benötigt zusätzlichen Speicherplatz. Die App erstellt temporäre Arbeitskopien. Die PSD-Originale werden nicht verändert. Vorhandene Exporte werden nicht überschrieben.
 
