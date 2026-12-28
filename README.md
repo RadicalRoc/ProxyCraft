@@ -1,4 +1,4 @@
-# Proxyshop für PhotoCraft 0.2
+# Proxyshop für PhotoCraft 0.3.1
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
 
@@ -17,18 +17,37 @@ Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt P
 }
 ```
 
+## Ordner & A4
+
+1. Im Hauptfenster Sprache, Auflösung, Upscaler und bei Bedarf **Mit Beschnitt** wählen. Über **Ordner & A4** den Kartenordner öffnen. Die Liste wird nach Dateinamen mit natürlicher Zahlenfolge sortiert. **Unterordner** schließt weitere Verzeichnisse ein. Auftragsordner werden übersprungen.
+2. **Automatik** platziert fertige Kartenbilder direkt. Für andere Motive ermittelt sie eine Ausgabe. **Fertige Karten direkt platzieren** überspringt reine Motive. **Karten neu rendern** baut auch bestehende Kartenbilder mit den Daten ihrer Edition neu auf. Eigene Bildbearbeitungen sind dabei nicht Teil des Neuaufbaus. Für dieselbe Edition sind der Proxyshop-Dateiname oder `Name [SET] {Nummer}.jpg` am zuverlässigsten.
+3. Mit den Pfeilen durch die A4-Bögen blättern. Eine Karte anklicken oder die Listenzeile doppelt anklicken. Kartennamen bei Bedarf ergänzen. Ein Klick in der Bildergalerie wählt die gezeigte Originalausgabe für genau diesen Platz und veranlasst einen neuen Export. **Direkt** verwendet eine fertige Eingabekarte unverändert, **Zurücksetzen** stellt die Ordnerautomatik wieder her. Die Galerie zeigt Referenzen vor dem Rendern. Orange markierte Dateien prüfen, grün markierte haben eine eigene Auswahl.
+4. **Zwischenraum** von 0 bis 4 mm einstellen. Bei 0 mm haben benachbarte Karten eine gemeinsame Schnittlinie. Das 3 × 3-Raster mit 63 × 88 mm Endformat bleibt mittig. **Vinyl** reduziert kräftiges Cyan und Blau nur für Bilder im Druck-PDF. Einzelkarten-PDFs behalten ihre Farben und Vektoren. Die Vorschau zeigt die Eingabemotive ohne diese Korrektur.
+5. Mit **Rendern & A4** starten. Pro Auftrag entsteht ein eigener Unterordner mit einer mehrseitigen PDF oder mit **PDF je Bogen** einzelnen PDFs. Neue PNGs und optional bearbeitbare Projekte liegen unter `Karten`. Fertige Eingaben bleiben an ihrem Speicherort. `Protokoll.txt` nennt die Eingaben, Platzierung und Fehler. Bei unsicherer Erkennung im Modus **Karten neu rendern** wird ein fertiges Kartenbild im Originalformat übernommen und als **Original** protokolliert. Uneindeutige reine Motive oder defekte Dateien werden übersprungen. Die nachfolgenden Plätze rücken dann auf. **Stopp** hält nach dem laufenden Arbeitsschritt an und lässt fertige Ergebnisse bestehen.
+6. Über **PDF öffnen** das Ergebnis prüfen und bei **100 % / tatsächliche Größe** auf A4 drucken. Keine Seitenanpassung. Die App sendet keine Druckaufträge.
+
+Über **Auswahl laden …** lässt sich nach Wahl des ursprünglichen Eingabeordners eine frühere `Protokoll.txt` öffnen. Die App übernimmt die Edition und Kartenseite der zugeordneten Dateien. Sie setzt fertige Karten, die damals nicht erkannt wurden, direkt ein. Eigene Textänderungen oder zusätzliche Illustrationen sind im Protokoll nicht enthalten.
+
+Eingaben sind PNG, JPEG, TIFF, BMP, WebP, einzelne Scryfall-Karten als JSON, PhotoCraft-Projekte und einseitige Karten-PDFs im Verhältnis 63 × 88. Für die PDF-Vorschau wird optional `pdftoppm` im PATH verwendet. Bei PNG und .pcraft mit identischem Namen zählt die PNG einmal, außer wenn das Projekt mehr als zwei Sekunden neuer ist. Einzelne Projekte werden über PhotoCraft als Bild exportiert. Hochauflösende Aufträge brauchen ausreichend freien Speicher für die temporären, verlustfrei komprimierten Karten und das PDF.
+
+## Schrift und Druckformat
+
+- Der Desktop exportiert standardmäßig im Endformat. Bei 1200 ppi sind das 2976 × 4157 Pixel, bei 2400 ppi 5953 × 8315 Pixel. **Mit Beschnitt** behält die größere Arbeitsfläche der Vorlage bei. Das A4-Modul erkennt beide Formate. Die Python-Schnittstelle und die Kommandozeile behalten den bisherigen Beschnitt als Vorgabe.
+- Moderne PSD-Layouts erhalten weiße Textebenen für die verfügbaren Künstler- und Editionsangaben sowie die Copyrightzeile. Die Fußzeile ist eine Annäherung. Lizenzzeilen, ältere Drucke und mehrsprachige Ausgaben können abweichen. Retro-Layouts nutzen diese moderne Zeile nicht.
+- Bei passenden randlosen Karten mit weißer Schrift prüft die Automatik Zeilenpositionen und Wortbreiten am Bild der gewählten Edition. Name, Typ, Regelzeilen, gegebenenfalls Flavourtext und Stärke/Widerstand werden bei passender Geometrie in PhotoCraft bearbeitbar. Geprüft mit den englischen Doctor-Doom-Drucken PMEI 2026-26, LMAR 7, MSC 6 und MSC 880. Symbole und Fußzeile bleiben dort Bestandteil des Referenzbilds. Bei unklarer Zuordnung, anderen Rahmen oder Symbolen im Regeltext bleibt der Originaldruck gerastert. **Originalbild** wählt diese Variante ausdrücklich. In der Stapelliste kennzeichnet **Raster** die entsprechende Ausgabe.
+
 ## Karte erstellen
 
 - **Erkennen** sucht anhand des Kartennamens. **Bild erkennen** vergleicht eine Illustration lokal mit einem Bildindex. Ein Dateiname im Format `Karte [SET] {123}.png` liefert direkt die Edition. **Als Motiv** setzt eine eigene Illustration bei der ausgewählten Karte ein.
 - Bei mehreren Drucken bevorzugt die Suche eine passende bearbeitbare Vorlage und reguläre Ausgaben, dann das Erscheinungsdatum. Bei gleichem Artwork in mehreren Sets bitte die Vorauswahl prüfen. Alternativ sind Setcode und Nummer direkt wählbar. Bei Doppelkarten eine Seite pro Export auswählen.
 - Die Vorschau zeigt vor dem Export die Referenz und danach das Ergebnis. In der automatischen Auswahl bestimmen Layout, Rahmengeneration, Effekte, Karten- und Editionstyp die Vorlage. Die App verwendet das lokale Set-Symbol in der passenden Seltenheit oder färbt die Scryfall-Silhouette ein.
 - **Upscayl · Auto** nutzt bei kleinen Motiven nach Möglichkeit das Modell High Fidelity 4× aus Upscayl 2.15. **KI aus** deaktiviert die KI-Vergrößerung. Die automatische Variante kann auf normale Skalierung zurückfallen. KI kann Bilddetails verändern.
-- Der Regler verändert Pixelzahl und Auflösungsangabe bei konstantem Druckformat einschließlich Beschnitt. 1200 ppi ergeben 3264 × 4440 Pixel, 2400 ppi ergeben 6528 × 8880 Pixel. Die tatsächliche Druckerauflösung hängt vom Gerät ab. Außerhalb von 1200 ppi werden die Rahmenschichten für die Skalierung zusammengefasst. Texte bleiben bei unterstützten PSDs als Textebenen erhalten. Die PNG-Datei ist immer flach.
+- Der Regler verändert Pixelzahl und Auflösungsangabe bei konstantem Druckformat. Mit Beschnitt gilt die bisherige Größe. 1200 ppi ergeben 3264 × 4440 Pixel, 2400 ppi ergeben 6528 × 8880 Pixel. Die tatsächliche Druckerauflösung hängt vom Gerät ab. Außerhalb von 1200 ppi werden die Rahmenschichten für die Skalierung zusammengefasst. Texte bleiben bei unterstützten PSDs als Textebenen erhalten. Die PNG-Datei ist immer flach.
 - Das optionale PhotoCraft-Projekt benötigt zusätzlichen Speicherplatz. Die App erstellt temporäre Arbeitskopien. Die PSD-Originale werden nicht verändert. Vorhandene Exporte werden nicht überschrieben.
 
 ## Vorlagen und Grenzen
 
-Unterstützt werden normal, normal-extended, normal-classic, UniversesBeyond, snow, miracle, mutate, tf-front/back, mdfc-front/back sowie pw mit drei oder vier Fähigkeiten. Die Ausgabe basiert auf Scryfall-Daten und den installierten Vorlagen. Typografie, Wortlaut, Sammelnummern, Sonderzeichen und Grafiken können von der gedruckten Karte abweichen. Die ursprünglichen Platzhalter für die Fußzeile bleiben ausgeblendet. Bitte Rechte und erforderliche Urheberangaben der verwendeten Werke beachten.
+Unterstützt werden normal, normal-extended, normal-classic, UniversesBeyond, snow, miracle, mutate, tf-front/back, mdfc-front/back sowie pw mit drei oder vier Fähigkeiten. Die Ausgabe basiert auf Scryfall-Daten und den installierten Vorlagen. Typografie, Wortlaut, Sammelnummern, Sonderzeichen und Grafiken können von der gedruckten Karte abweichen. Die ursprünglichen Platzhalter für die Fußzeile werden ausgeblendet. Bitte Rechte und erforderliche Urheberangaben der verwendeten Werke beachten.
 
 Für fehlende oder komplexe Rahmen verwendet **Originalbild** das Bild der ausgewählten Ausgabe mit gerasterter Schrift. Dabei werden keine editierbaren Texte erfunden. Eine eigene Illustration kann nur bei sicher erkanntem rechteckigem Bildfenster eingesetzt werden. Bei randlosen Karten bleibt das Originalmotiv erhalten. Eine hohe Ausgabeauflösung stellt keine fehlenden Bilddetails wieder her.
 

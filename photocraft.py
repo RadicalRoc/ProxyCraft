@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.2. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.3.1. German desktop and command line."""
 
 import argparse
 import io
@@ -16,7 +16,8 @@ from PIL import Image, ImageTk
 
 from photocraft_catalog import face, fetch, label, locate, resolve
 from photocraft_catalog import printing as lookup
-from photocraft_engine import CLI, ROOT, render, validate
+from photocraft_engine import CLI, ROOT, render, validate, dimensions
+from photocraft_fullart import candidate
 
 
 def output_file(folder, card, dpi):
@@ -47,7 +48,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("Proxyshop  /  PhotoCraft  0.2")
+        root.title("Proxyshop  /  PhotoCraft  0.3.1")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -125,8 +126,9 @@ class Studio:
 
         head = row()
         caption(head, "Proxyshop", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.2", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.3.1", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
+        button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
         r = row()
         self.name = field(r, 18)
@@ -176,6 +178,7 @@ class Studio:
         caption(r, "03     Ausgabe", 11, "#126f66", True).pack(side="left")
         self.measure = caption(r, "", 10, "#126f66", True)
         self.measure.pack(side="right")
+        self.bleed = tk.BooleanVar(value=False)
         self.dpi = tk.Scale(
             left,
             from_=300,
@@ -201,7 +204,7 @@ class Studio:
         self.layered = tk.BooleanVar(value=True)
         project = tk.Checkbutton(
             r,
-            text="Bearbeitbares PhotoCraft-Projekt",
+            text=".pcraft-Projekt",
             variable=self.layered,
             bg=r["bg"],
             fg="#263948",
@@ -209,6 +212,17 @@ class Studio:
         )
         project.pack(side="left", padx=7)
         self.widgets.append((project, "normal"))
+        bleed = tk.Checkbutton(
+            r,
+            text="Mit Beschnitt",
+            variable=self.bleed,
+            command=self.update_dpi,
+            bg=r["bg"],
+            fg="#263948",
+            activebackground=r["bg"],
+        )
+        bleed.pack(side="left")
+        self.widgets.append((bleed, "normal"))
         r = row()
         button(r, "Zielordner …", self.browse_output).pack(side="left")
         self.destination = caption(r, self.folder.name, 9, "#466675")
@@ -232,6 +246,11 @@ class Studio:
         button(r, "Projekt öffnen", self.open_project).pack(side="right")
         self.name.focus_set()
         self.demo()
+
+    def batch(self):
+        from photocraft_batch_ui import BatchWindow
+
+        BatchWindow(self)
 
     def demo(self):
         card = json.loads((ROOT / "photocraft_demo.json").read_text("utf8"))
@@ -275,9 +294,8 @@ class Studio:
 
     def update_dpi(self):
         d = self.dpi.get()
-        self.measure.configure(
-            text=f"{d} dpi    ·    {round(3264 * d / 1200)} × {round(4440 * d / 1200)} px"
-        )
+        width, height = dimensions(d, self.bleed.get())
+        self.measure.configure(text=f"{d} dpi    ·    {width} × {height} px")
 
     def browse(self, as_art=False):
         f = filedialog.askopenfilename(
@@ -395,13 +413,18 @@ class Studio:
         except Exception as exc:
             self.status.configure(text=str(exc))
             return
-        self.chosen.configure(text=path.name if path else "Originalbild")
+        live = self.mode.current() == 0 and candidate(c)
+        self.chosen.configure(
+            text=path.name if path else "Full Art · Text prüfen" if live else "Originalbild"
+        )
         self.title.configure(text="REFERENZ   /   " + c.get("set", "Demo").upper())
         self.description.configure(text=c.get("printed_name", c["name"]))
         self.notice.configure(
             text=(
                 "PSD mit echten Textebenen. Die Vorschau zeigt die gewählte Ausgabe."
                 if path
+                else "Weiße Schrift wird beim Export geprüft und bei sicherem Treffer neu gesetzt. Bearbeitung im .pcraft-Projekt."
+                if live
                 else "Originalrahmen mit gerasterter Schrift. Eigene Illustration nur bei erkanntem Bildfenster."
             )
         )
@@ -441,6 +464,12 @@ class Studio:
         if not self.cards:
             return
         if not self.layout():
+            if self.mode.current() == 0 and candidate(self.current()):
+                messagebox.showinfo(
+                    "Full Art",
+                    "Beim Export mit .pcraft wird die Schrift am Druckbild ausgerichtet. Erkannte Zeilen kannst du danach in PhotoCraft bearbeiten.",
+                )
+                return
             messagebox.showinfo("Originalbild", "Im Originalbild ist die Schrift gerastert.")
             return
         dialog = tk.Toplevel(self.root)
@@ -536,7 +565,7 @@ class Studio:
                     ):
                         return
                     art = None
-                card = dict(card, _reference=True)
+                card = dict(card, _reference=True, _raster=self.mode.current() == 1)
             args = (
                 card,
                 path,
@@ -548,11 +577,24 @@ class Studio:
                 ("auto", "4x", "off")[self.up.current()],
                 self.side.current(),
             )
-            self.run(lambda: render(*args), self.done, "Export wird vorbereitet …")
+            bleed = self.bleed.get()
+
+            def produce():
+                messages = []
+
+                def report(message):
+                    if "Textebenen" in message or "gerastert" in message:
+                        messages.append(message)
+                    self.messages.put(message)
+
+                return render(*args[:5], report, *args[6:], bleed=bleed), messages
+
+            self.run(produce, self.done, "Export wird vorbereitet …")
         except Exception as e:
             messagebox.showerror("Export", str(e))
 
-    def done(self, paths):
+    def done(self, result):
+        paths, messages = result
         self.generation += 1
         self.files = paths
         self.status.configure(text="Gespeichert   ·   " + paths[0].name)
@@ -560,6 +602,7 @@ class Studio:
         with Image.open(paths[0]) as im:
             self.notice.configure(
                 text=f"{im.width} × {im.height} px   ·   {round(im.info['dpi'][0])} ppi"
+                + ("\n" + messages[-1].rstrip(" …") if messages else "")
             )
             im.thumbnail((292, 408))
             self.show(im)

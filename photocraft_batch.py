@@ -1,0 +1,391 @@
+"""Sequential folder jobs for the desktop. No GUI or printer access."""
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+
+from PIL import Image
+
+from photocraft_catalog import face, printing, resolve
+from photocraft_engine import CLI, render
+from photocraft_sheets import SheetWriter, geometry, SLOTS
+
+IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"}
+FORMATS = IMAGES | {".pdf", ".pcraft", ".json"}
+OUTPUT = re.compile(r"Proxyshop-\d{8}-\d{6}(?:-\d+)?$", re.I)
+EXPORTED = re.compile(r"([a-z0-9]{2,8}) ([\w★+-]+) (en|de) (.+) - \d{3,4}ppi(?: \(\d+\))?$", re.I)
+
+
+@dataclass(frozen=True)
+class Options:
+    mode: str = "auto"
+    recursive: bool = False
+    gap: float = 0
+    vinyl: bool = True
+    split: bool = False
+    dpi: int = 1200
+    lang: str = "en"
+    upscale: str = "auto"
+    layered: bool = False
+    templates: Path | None = None
+    bleed: bool = False
+    keep_unmatched: bool = False
+
+
+@dataclass
+class Result:
+    folder: Path
+    records: list
+    pdfs: list
+    stopped: bool = False
+
+    @property
+    def count(self):
+        return sum("Platz" in r for r in self.records)
+
+
+def scan(folder, recursive=False):
+    """Use a stable snapshot. Ignore generated job folders and project companions."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise NotADirectoryError(str(folder))
+
+    def walk(directory):
+        for p in directory.iterdir():
+            if (
+                p.name.startswith(".")
+                or p.is_symlink()
+                or getattr(p, "is_junction", lambda: False)()
+            ):
+                continue
+            if p.is_dir():
+                if recursive and not OUTPUT.fullmatch(p.name):
+                    yield from walk(p)
+            elif p.suffix.lower() in FORMATS and p.is_file():
+                yield p
+
+    def key(p):
+        return [
+            int(s) if s.isdecimal() else s
+            for s in re.split(r"(\d+)", str(p.relative_to(folder)).casefold())
+        ], str(p)
+
+    paths = sorted(walk(folder), key=key)
+    pairs = {}
+    for p in paths:
+        if p.suffix.lower() in {".pcraft", ".png"}:
+            pairs.setdefault(p.with_suffix(""), {})[p.suffix.lower()] = p
+    ignore = set()
+    for pair in pairs.values():
+        if len(pair) == 2:
+            png, project = pair[".png"], pair[".pcraft"]
+            ignore.add(png if project.stat().st_mtime > png.stat().st_mtime + 2 else project)
+    return [p for p in paths if p not in ignore]
+
+
+class Stopped(Exception):
+    pass
+
+
+def destination(target):
+    base = "Proxyshop-" + datetime.now().strftime("%Y%m%d-%H%M%S")
+    for n in range(10000):
+        dest = Path(target) / (base if not n else f"{base}-{n}")
+        try:
+            dest.mkdir(parents=True)
+            return dest
+        except FileExistsError:
+            continue
+    raise FileExistsError(str(target))
+
+
+def export_ready(p, index, out, progress, record):
+    ext = p.suffix.lower()
+    if ext == ".pdf":
+        record["Verfahren"] = "Einzel-PDF · unveränderte Farben"
+        return p
+    if ext == ".pcraft":
+        progress("PhotoCraft-Projekt exportieren …")
+        target = out / f"{index:04} - {p.stem[:84]}.png"
+        result = subprocess.run(
+            [CLI, "run", str(p), "--out", str(target)],
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=600,
+        )
+        if result.returncode or not target.is_file():
+            raise ValueError(
+                "PhotoCraft-Export fehlgeschlagen. "
+                + result.stderr.decode("utf8", "replace")[-350:]
+            )
+        record["Verfahren"] = "Projekt exportiert"
+        return target
+    record["Verfahren"] = "Fertige Karte"
+    return p
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: Path
+    card: dict | None = None
+    side: int = 0
+    art: Path | None = None
+    reason: str = "Fertige Karte"
+
+
+def restore_choices(logfile, paths, cancel):
+    """Match only this folder's files. Never open a source path supplied by a log."""
+    from photocraft_catalog import HOME
+
+    indexes = {p: i for i, p in enumerate(paths)}
+    wanted = {}
+    restored = {}
+    failed = []
+    for line in Path(logfile).read_text("utf-8-sig").splitlines():
+        if not line.startswith("Datei = "):
+            continue
+        row = dict(s.split(" = ", 1) for s in line.split("   |   ") if " = " in s)
+        p = Path(row["Datei"])
+        if p not in indexes or p.suffix.lower() not in IMAGES:
+            continue
+        parts = row.get("Ausgabe", "").split(" ", 3)
+        if len(parts) == 4 and "Platz" in row:
+            wanted[p] = (tuple(parts[:3]), parts[3])
+        elif "Prüfen" in row or row.get("Verfahren") in ("Fertige Karte", "Original beibehalten"):
+            try:
+                restored[indexes[p]] = plan(p, Options(mode="ready"))
+            except (OSError, ValueError):
+                failed.append(p.name)
+    if not wanted and not restored:
+        raise ValueError(
+            "Keine passenden Eingabedateien. Zuerst den ursprünglichen Kartenordner wählen."
+        )
+    keys = {data[0] for data in wanted.values()}
+    cached = {}
+    for file in (HOME / "cache").glob("*.json"):
+        if cancel.is_set():
+            raise Stopped()
+        if len(cached) == len(keys):
+            break
+        try:
+            payload = json.loads(file.read_bytes())
+            for card in payload.get("data", [payload]):
+                if card.get("object") == "card":
+                    key = card["set"], card["collector_number"], card["lang"]
+                    if key in keys:
+                        cached[key] = card
+        except (ValueError, OSError, AttributeError, KeyError, TypeError):
+            continue
+    for p, (key, name) in wanted.items():
+        if cancel.is_set():
+            raise Stopped()
+        try:
+            card = cached.get(key) or printing(*key)
+            side = next(
+                (
+                    i
+                    for i, f in enumerate(card.get("card_faces", []))
+                    if name in (f.get("name"), f.get("printed_name"))
+                ),
+                0,
+            )
+            if name not in (card["name"], face(card, side)["name"]):
+                raise ValueError("Abweichende Ausgabe")
+            restored[indexes[p]] = Entry(p, card, side, None, "Auswahl aus Protokoll")
+        except Exception:
+            failed.append(p.name)
+    return restored, failed
+
+
+def plan(p, opt):
+    ext = p.suffix.lower()
+    if ext in (".pdf", ".pcraft"):
+        return Entry(p, reason=ext[1:].upper())
+    art = None
+    side = 0
+    if ext == ".json":
+        if opt.mode == "ready":
+            raise ValueError("JSON benötigt Automatik oder Neurendern.")
+        card = json.loads(p.read_text("utf-8-sig"))
+        if not isinstance(card, dict) or not card.get("name") or not card.get("type_line"):
+            raise ValueError("Keine einzelne Karte im Scryfall-Format.")
+        reason = "Kartendaten"
+    else:
+        with Image.open(p) as im:
+            w, h = im.size
+            if im.getexif().get(274) in (5, 6, 7, 8):
+                w, h = h, w
+            try:
+                geometry(w, h)
+                ready = True
+            except ValueError:
+                ready = False
+        if opt.mode == "ready" or (opt.mode == "auto" and ready):
+            if not ready:
+                raise ValueError("Keine fertige Karte im Format 63 × 88 mm.")
+            return Entry(p)
+        match = EXPORTED.fullmatch(p.stem)
+        if match:
+            code, num, lang, name = match.groups()
+            card = printing(code, num, lang)
+            for i, f in enumerate(card.get("card_faces", [])[:2]):
+                if name.casefold() in {
+                    str(f.get(k, "")).casefold() for k in ("name", "printed_name")
+                }:
+                    side = i
+            reason = "Proxyshop-Dateiname"
+        else:
+            try:
+                cards, side, reason = resolve("", p, opt.lang)
+            except (ValueError, OSError):
+                if ready and opt.keep_unmatched:
+                    return Entry(p, reason="Original beibehalten")
+                raise
+            if reason not in (
+                "Artwork zugeordnet",
+                "Ausgabe aus dem Dateinamen",
+                "Eindeutiger Druck",
+            ):
+                if ready and opt.keep_unmatched:
+                    return Entry(p, reason="Original beibehalten")
+                raise ValueError(f"{reason}. Bitte das Motiv mit [SET] {{Nummer}} kennzeichnen.")
+            card = cards[0]
+        if not ready:
+            art = p
+    if art and (card.get("full_art") or card.get("border_color") == "borderless"):
+        # A matched original illustration identifies the edition. Never replace
+        # the entire face with a rectangular artwork on top of its lettering.
+        if reason != "Artwork zugeordnet":
+            raise ValueError(
+                "Randloses Motiv – die gewünschte Originalausgabe in der Vorschau auswählen."
+            )
+        art = None
+    return Entry(p, card, side, art, reason)
+
+
+def prepare(entry, index, out, opt, progress, record, check):
+    if not entry.card:
+        source = export_ready(entry.path, index, out, progress, record)
+        if entry.reason == "Original beibehalten":
+            record["Verfahren"] = entry.reason
+        return source
+    card, side, art, reason = entry.card, entry.side, entry.art, entry.reason
+    check()
+    c = face(card, side)
+    ident = " ".join(str(c.get(k, "")) for k in ("set", "collector_number", "lang", "name")).strip()
+    record.update(Verfahren=reason, Ausgabe=ident)
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", ident)[:100].strip(". ")
+    suffix = 0
+    while True:
+        target = out / (f"{stem} - {opt.dpi}ppi" + (f" ({suffix})" if suffix else "") + ".png")
+        if not target.exists() and not target.with_suffix(".pcraft").exists():
+            break
+        suffix = max(2, suffix + 1)
+
+    def details(message):
+        if "Textebenen" in message or "gerastert" in message:
+            record["Schrift"] = message
+        progress(message)
+
+    return render(
+        card,
+        None,
+        art,
+        target,
+        layered=opt.layered,
+        progress=details,
+        dpi=opt.dpi,
+        upscale=opt.upscale,
+        side=side,
+        folder=opt.templates,
+        bleed=opt.bleed,
+    )[0]
+
+
+def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
+    """notify(index, message) is called from the worker. Index -1 means the PDF phase."""
+    if opt.mode not in {"auto", "ready", "render"} or not paths:
+        raise ValueError("Modus und Eingabeordner prüfen.")
+    cancel = cancel or Event()
+
+    def check():
+        if cancel.is_set():
+            raise Stopped()
+
+    job = Result(destination(target), [], [])
+    out = job.folder / "Karten"
+    out.mkdir()
+    with (job.folder / "Protokoll.txt").open("w", encoding="utf-8-sig") as log:
+        print(
+            f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern",
+            file=log,
+        )
+        try:
+            with TemporaryDirectory(dir=job.folder) as temp:
+                sheet = SheetWriter(temp, vinyl=opt.vinyl, check=check, gap=opt.gap)
+                for i, path in enumerate(paths):
+                    check()
+                    p = path.path if isinstance(path, Entry) else Path(path)
+                    record = {"Datei": str(p)}
+
+                    def progress(message):
+                        check()
+                        notify(i, message)
+
+                    progress("Prüfen …")
+                    try:
+                        entry = path if isinstance(path, Entry) else plan(p, opt)
+                        source = prepare(entry, i + 1, out, opt, progress, record, check)
+                        if source != p:
+                            record["Export"] = source.name
+                        progress("A4 aufbereiten …")
+                        ppi = sheet.append(source)
+                        pos = len(sheet.items) - 1
+                        record["Platz"] = f"Bogen {pos // SLOTS + 1} · Platz {pos % SLOTS + 1}"
+                        if ppi:
+                            record["Platz"] += f" · {ppi} ppi"
+                        status = record["Platz"]
+                        if record["Verfahren"] == "Original beibehalten":
+                            status = "Original · " + status
+                        if "gerastert" in record.get("Schrift", ""):
+                            status = "Raster · " + status
+                        elif "Textebenen" in record.get("Schrift", ""):
+                            status = "Text · " + status
+                        notify(i, status)
+                    except Stopped:
+                        raise
+                    except Exception as exc:
+                        record["Prüfen"] = " ".join(str(exc).split()) or type(exc).__name__
+                        notify(i, "Prüfen · " + record["Prüfen"])
+                    job.records.append(record)
+                    print(
+                        "   |   ".join(f"{k} = {v}" for k, v in record.items()),
+                        file=log,
+                        flush=True,
+                    )
+                check()
+                count = len(sheet.items)
+                step = SLOTS if opt.split else max(1, count)
+                for start in range(0, count, step):
+                    name = (
+                        f"Bogen-{start // SLOTS + 1:03}.pdf" if opt.split else "Druckboegen-A4.pdf"
+                    )
+                    notify(-1, name + " schreiben …")
+                    pdf = job.folder / name
+                    sheet.save(pdf, sheet.items[start : start + step])
+                    job.pdfs.append(pdf)
+                    print(name, file=log)
+        except Stopped:
+            job.stopped = True
+            print("Abgebrochen. Nur die oben genannten PDFs wurden fertiggestellt.", file=log)
+        except Exception as exc:
+            print("Auftrag fehlgeschlagen –", exc, file=log)
+            raise
+        if not any(out.iterdir()):
+            out.rmdir()
+    return job

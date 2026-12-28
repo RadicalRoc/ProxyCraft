@@ -11,8 +11,9 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageOps
 
-from photocraft_assets import art_window, artwork, reference, symbol
 from photocraft_catalog import face, locate, template_spec, type_label
+from photocraft_assets import art_window, artwork, reference, symbol
+from photocraft_fullart import reconstruct, typeset
 from photocraft_psd import compact
 
 os.environ["PROXYSHOP_BACKEND"] = "photocraft"
@@ -386,6 +387,8 @@ def compose(rpc, card, art, template, dpi, icon_file):
         h -= 284
     anchor = child(layers, "Layer 1")["id"]
     scale = dpi / 1200
+    if dpi == 1200 and ub:
+        cmd("layer.delete.hiddenLayers")
     if dpi != 1200:
         # Keep live type and artwork separate. Resize the visible frame composite
         # only, then place the full-resolution illustration and set icon.
@@ -438,6 +441,74 @@ def compose(rpc, card, art, template, dpi, icon_file):
         )
 
 
+def dimensions(dpi, bleed):
+    if bleed:
+        return round(3264 * dpi / 1200), round(4440 * dpi / 1200)
+    return round(63 * dpi / 25.4), round(88 * dpi / 25.4)
+
+
+def credits(rpc, card, dpi):
+    """Modern black footer. Keep the two columns clear of the P/T box and frame."""
+    artist = card.get("artist", "")
+    code = card.get("set", "").upper()
+    number = card.get("collector_number", "")
+    if not artist and not code:
+        return
+    lang = card.get("lang", "en").upper()
+    year = card.get("released_at", "")[:4]
+    mark = card.get("rarity", "")[:1].upper()
+    if number.isdecimal() and year >= "2023":
+        number = number.zfill(4)
+    if card.get("promo"):
+        mark = "P"
+
+    def cmd(command, **params):
+        return rpc("engine.execute", command=command, params=params)
+
+    # Work in 300 ppi coordinates relative to the visible card, then fit
+    # actual glyph advances so long artists stay in the left column.
+    def place(role, value, x, y, limit, point, font="Gotham", style="Medium", track=0):
+        if not value.strip():
+            return
+        layer = cmd(
+            "type.create",
+            x=(36 + x) * dpi / 300,
+            y=(36 + y) * dpi / 300,
+            text=value,
+            name=role,
+            font=font,
+            fontStyle=style,
+            size=point,
+            color="#ffffff",
+            tracking=track,
+        )["layer"]
+        width = cmd("type.info", layer=layer)["lines"][0]["x1"] * 300 / dpi
+        if width > limit:
+            cmd("type.setStyle", layer=layer, size=point * limit / width)
+
+    place("Collector", f"{mark}  {number}".strip(), 48, 985, 259, 4.0, track=90)
+    prefix = f"{code} • {lang}" if code else ""
+    place("Edition", prefix, 48, 1004, 91, 3.8, track=45)
+    x = 143 if prefix else 48
+    if artist:
+        place("Brush", "a", x, 1003, 20, 4.75, "Proxyglyph", "Regular")
+        x += 23
+    place("Artist", artist, x, 1004, 379 - x, 4.5, "Beleren Small Caps", "Bold")
+    if year.isdecimal():
+        if code in {"SPM", "SPE", "MSH", "MSC", "OM1", "OM2", "MAR"}:
+            place("Rights", "© MARVEL", 443, 986, 126, 4.1, "Plantin MT Pro", "Regular")
+        place(
+            "Copyright",
+            f"™ & © {year} Wizards of the Coast",
+            443,
+            1004,
+            251,
+            4.15,
+            "Plantin MT Pro",
+            "Regular",
+        )
+
+
 def fallback(rpc, card, art, dest, dpi, mode, progress):
     ref = reference(card, dest)
     window = art_window(card, ref) if art else None
@@ -445,7 +516,12 @@ def fallback(rpc, card, art, dest, dpi, mode, progress):
         raise ValueError(
             "Sonderlayout ohne sicheres Bildfenster. Für den Originaldruck die eigene Illustration abwählen."
         )
-    progress("Originalausgabe mit gerasterter Schrift …")
+    plan = reconstruct(card, ref, dest) if not window else None
+    if plan:
+        ref = plan[0]
+        progress("Originalrahmen mit bearbeitbaren Textebenen …")
+    else:
+        progress("Originalausgabe mit gerasterter Schrift …")
     k = dpi / 1200
     width, height = round(3264 * k), round(4440 * k)
     backing = dest / "Beschnitt.png"
@@ -462,6 +538,8 @@ def fallback(rpc, card, art, dest, dpi, mode, progress):
         fit=False,
         smartObject=False,
     )
+    if plan:
+        typeset(rpc, plan, width, height, ww * k, hh * k, dpi)
     if window:
         x, y, w, h = window
         art = artwork(card, art, dest, mode, dpi, progress)
@@ -495,6 +573,7 @@ def render(
     upscale="auto",
     side=0,
     folder=None,
+    bleed=True,
 ):
     if dpi not in range(300, 2401) or upscale not in {"off", "auto", "4x"}:
         raise ValueError("Auflösung oder Upscaler ungültig.")
@@ -540,18 +619,31 @@ def render(
                     raise RuntimeError("Importwarnung – " + str(warnings))
                 progress(f"Rahmen, Satz und Illustration · {dpi} ppi …")
                 compose(rpc, card, art, template.stem, dpi, icon_file)
+                if template.stem != "normal-classic":
+                    credits(rpc, card, dpi)
             else:
                 fallback(rpc, card, art, dest, dpi, upscale, progress)
+            width, height = dimensions(dpi, bleed)
+            if not bleed:
+                fullw, fullh = dimensions(dpi, True)
+                rpc(
+                    "engine.execute",
+                    command="image.crop",
+                    params=dict(
+                        x=round((fullw - width) / 2),
+                        y=round((fullh - height) / 2),
+                        width=width,
+                        height=height,
+                        deleteCroppedPixels=False,
+                    ),
+                )
             for target in reversed(targets):
                 progress(f"Speichere {target.name} …")
                 result = rpc("doc.save", path=str(dest / target.name))
                 if target.suffix == ".pcraft" and result.get("warnings"):
                     raise RuntimeError(str(result["warnings"]))
         with Image.open(dest / output.name) as im:
-            if (
-                im.size != (round(3264 * dpi / 1200), round(4440 * dpi / 1200))
-                or abs(im.info.get("dpi", (0,))[0] - dpi) > 0.1
-            ):
+            if im.size != (width, height) or abs(im.info.get("dpi", (0,))[0] - dpi) > 0.1:
                 raise ValueError("Unerwartete Ausgabegröße oder Auflösung.")
             im.verify()
         for path in targets:

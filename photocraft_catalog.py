@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import time
+from threading import Lock
 from functools import lru_cache
 from pathlib import Path
 from urllib.error import HTTPError
@@ -30,6 +31,7 @@ INDEX_URL = (
 INDEX_SHA = "d3feea29d9531f01e7ff5f62842f0bef84c51d015238d6188b2e62ea647078e9"
 API = "https://api.scryfall.com"
 _last = 0
+_fetch_lock = Lock()
 
 
 def fetch(url, kind="json", age=86400):
@@ -45,12 +47,13 @@ def fetch(url, kind="json", age=86400):
     cache = HOME / "cache" / (hashlib.sha256(url.encode()).hexdigest() + "." + kind)
     if cache.exists() and time.time() - cache.stat().st_mtime < age:
         return cache.read_bytes()
-    time.sleep(max(0, 0.13 - (time.monotonic() - _last)))
-    _last = time.monotonic()
+    with _fetch_lock:
+        time.sleep(max(0, 0.13 - (time.monotonic() - _last)))
+        _last = time.monotonic()
     req = Request(
         url,
         headers={
-            "User-Agent": "ProxyshopPhotoCraft/0.2 (github.com/RadicalRoc/Proxyshop)",
+            "User-Agent": "ProxyshopPhotoCraft/0.3.1 (github.com/RadicalRoc/Proxyshop)",
             "Accept": "application/json" if kind == "json" else "*/*",
         },
     )
@@ -72,7 +75,10 @@ def fetch(url, kind="json", age=86400):
     if kind == "json":
         json.loads(data)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_bytes(data)
+    with _fetch_lock:
+        temp = cache.with_suffix(cache.suffix + ".tmp-" + str(os.getpid()))
+        temp.write_bytes(data)
+        temp.replace(cache)
     return data
 
 

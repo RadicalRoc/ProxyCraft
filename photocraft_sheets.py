@@ -1,0 +1,291 @@
+"""MTG Proxy Studio's A4 geometry and vinyl correction, with streamed image objects."""
+
+import io
+import math
+import shutil
+import zlib
+from pathlib import Path
+
+from photocraft_catalog import np
+from PIL import Image, ImageCms, ImageOps
+from pypdf import PdfReader, PdfWriter, Transformation
+from pypdf.generic import (
+    DecodedStreamObject,
+    DictionaryObject,
+    NameObject as Name,
+    NumberObject as Number,
+    StreamObject,
+)
+
+MM = 72 / 25.4
+A4 = (210 * MM, 297 * MM)
+SLOTS = 9
+
+
+def slot(i, gap=0):
+    """Top left corner of the trim box, millimetres from the upper left."""
+    return round(10.5 - gap + (63 + gap) * (i % 3), 2), round(
+        16.5 - gap + (88 + gap) * ((i % 9) // 3), 2
+    )
+
+
+def geometry(width, height):
+    ratio = width / height
+    if abs(ratio - 3264 / 4440) < 0.0025:
+        scale = max(63 / (width * 2976 / 3264), 88 / (height * 4152 / 4440))
+    elif abs(ratio - 63 / 88) < 0.006:
+        scale = max(63 / width, 88 / height)
+    else:
+        raise ValueError(f"{width} × {height} px passen nicht zum Kartenformat 63 × 88 mm.")
+    return width * scale, height * scale, round(25.4 / scale)
+
+
+def card_pdf(path):
+    doc = PdfReader(str(path))
+    if doc.is_encrypted or len(doc.pages) != 1:
+        raise ValueError("Für PDF-Import wird eine ungeschützte Einzelkarte benötigt.")
+    page = doc.pages[0]
+    if page.rotation:
+        page.transfer_rotation_to_content()
+    trim = page.trimbox
+    w, h = float(trim.width), float(trim.height)
+    if min(w, h) <= 0 or abs(63 * h / w - 88) > 0.1:
+        raise ValueError("PDF ist keine Einzelkarte im Verhältnis 63 × 88 mm.")
+    if page.get("/Annots") or (page.get("/Group") and page["/Group"].get("/I") == True):
+        raise ValueError(
+            "Einzelkarte bitte ohne Anmerkungen und isolierte Transparenz exportieren."
+        )
+    page.cropbox = trim
+    return page
+
+
+def pixel_block(im, vinyl):
+    """Match the original studio's VinylOutput calculation, including alpha over black."""
+    px = np.asarray(im)
+    rgb = px[:, :, :3]
+    if vinyl:
+        r, g, b = rgb.astype(np.int16).transpose(2, 0, 1)
+
+        def smooth(v):
+            t = np.clip(v, 0.0, 1.0)
+            return t * t * (3 - 2 * t)
+
+        blend = 0.14 * smooth((b - r - 6) / 46.0) * smooth((b - g + 30) / 36.0)
+        y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        rgb = np.stack([np.floor(v + (y - v) * blend + 0.5) for v in (r, g, b)], axis=-1).astype(
+            np.uint8
+        )
+    if px.shape[2] == 4:
+        rgb = ((rgb.astype(np.uint16) * px[:, :, 3:] + 127) // 255).astype(np.uint8)
+    return rgb
+
+
+def square_corners(rgb, first, w, h):
+    # Old rounded scans sometimes contain opaque white wedges. Only touch the
+    # outer 2.8 mm if the adjacent border is black. Preserve white-border art.
+    radius = round(w * 2.8 / 63)
+    if not radius or (first >= radius and first + len(rgb) <= h - radius):
+        return rgb
+    rgb = rgb.copy()
+    for block in (rgb, rgb[:, ::-1]):
+        rows = np.minimum(
+            np.arange(first, first + len(rgb)), h - 1 - np.arange(first, first + len(rgb))
+        )
+        ys = np.flatnonzero(rows < radius)
+        for i in ys:
+            edge = block[i, :radius]
+            if block[i, radius : radius + 5].max() > 68:
+                continue
+            dark = np.flatnonzero(edge.max(axis=1) < 70)
+            if len(dark) and dark[0] > 0 and edge[0].min() > 170:
+                edge[: dark[0]] = 0
+    return rgb
+
+
+def encode_image(path, spool, vinyl, check):
+    with Image.open(path) as src:
+        im = ImageOps.exif_transpose(src) if src.getexif().get(274, 1) != 1 else src
+        w, h = im.size
+        width, height, ppi = geometry(w, h)
+        mode = "RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB"
+        profile = im.info.get("icc_profile")
+        transform = None
+        if profile:
+            transform = ImageCms.buildTransformFromOpenProfiles(
+                ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+                ImageCms.createProfile("sRGB"),
+                im.mode if im.mode in ("CMYK", "L") else mode,
+                mode,
+            )
+        # Disk spooling bounds memory to one decoded card plus a small strip.
+        compressor = zlib.compressobj(2)
+        with spool.open("wb") as stream:
+            for top in range(0, h, 128):
+                check()
+                band = im.crop((0, top, w, min(h, top + 128)))
+                if not transform or band.mode not in ("CMYK", "L"):
+                    band = band.convert(mode)
+                if transform:
+                    band = ImageCms.applyTransform(band, transform)
+                data = pixel_block(band, vinyl)
+                if width < 64:
+                    data = square_corners(data, top, w, h)
+                # TIFF horizontal differencing, 8-bit RGB. Lossless at native resolution.
+                delta = np.empty(data.shape, np.uint8)
+                delta[:, 0] = data[:, 0]
+                np.subtract(data[:, 1:], data[:, :-1], out=delta[:, 1:])
+                stream.write(compressor.compress(delta))
+            stream.write(compressor.flush())
+    return w, h, width, height, ppi
+
+
+class DiskImage(StreamObject):
+    def __init__(self, path, w, h):
+        super().__init__()
+        self.path = path
+        self.update(
+            {
+                Name("/Type"): Name("/XObject"),
+                Name("/Subtype"): Name("/Image"),
+                Name("/ColorSpace"): Name("/DeviceRGB"),
+                Name("/BitsPerComponent"): Number(8),
+                Name("/Width"): Number(w),
+                Name("/Height"): Number(h),
+                Name("/Filter"): Name("/FlateDecode"),
+                Name("/DecodeParms"): DictionaryObject(
+                    {
+                        Name("/Predictor"): Number(2),
+                        Name("/Columns"): Number(w),
+                        Name("/Colors"): Number(3),
+                        Name("/BitsPerComponent"): Number(8),
+                    }
+                ),
+            }
+        )
+
+    def write_to_stream(self, stream, encryption_key=None):
+        self[Name("/Length")] = Number(self.path.stat().st_size)
+        DictionaryObject.write_to_stream(self, stream)
+        stream.write(b"\nstream\n")
+        with self.path.open("rb") as source:
+            shutil.copyfileobj(source, stream, 1024 * 1024)
+        stream.write(b"\nendstream")
+
+
+def cuts(count, gap):
+    xs, ys = set(), set()
+    for i in range(count):
+        x, y = slot(i, gap)
+        xs.update((x, round(x + 63, 2)))
+        ys.update((y, round(y + 88, 2)))
+    return sorted(xs), sorted(ys)
+
+
+def marks(count, gap):
+    # Shared edges get only one stroke. Keep the ticks outside the entire grid.
+    lines = ["q 0.52 G 0.075 w 0 J"]
+    xs, ys = cuts(count, gap)
+    left, top = slot(0, gap)
+    for x in xs:
+        for y in (top - 2.9, 297 - top + 1.6):
+            lines.append(f"{x} {y:.2f} m {x} {y + 1.3:.2f} l S")
+    for y in ys:
+        for x in (left - 2.9, 210 - left + 1.6):
+            lines.append(f"{x:.2f} {y} m {x + 1.3:.2f} {y} l S")
+    return lines + ["Q"]
+
+
+class SheetWriter:
+    """One spool per job. A bad input never occupies a slot."""
+
+    def __init__(self, directory, vinyl=True, check=lambda: None, gap=0):
+        if not 0 <= gap <= 4:
+            raise ValueError("Zwischenraum muss zwischen 0 und 4 mm liegen.")
+        self.gap = round(gap, 1)
+        self.directory = Path(directory)
+        self.vinyl = vinyl
+        self.check = check
+        self.items = []
+
+    def append(self, path):
+        path = Path(path)
+        if path.suffix.lower() == ".pdf":
+            card_pdf(path)
+            self.items.append((path, None))
+            return None
+        spool = self.directory / f"{len(self.items):06}.flate"
+        dims = encode_image(path, spool, self.vinyl, self.check)
+        self.items.append((spool, dims))
+        return dims[-1]
+
+    def page(self, writer, items):
+        page = writer.add_blank_page(width=A4[0], height=A4[1])
+        objects = DictionaryObject()
+        page[Name("/Resources")] = DictionaryObject({Name("/XObject"): objects})
+        commands = [f"q {MM:.10f} 0 0 {-MM:.10f} 0 {A4[1]:.9f} cm 0 g"]
+        bleed = min(1, self.gap / 2)
+        for row in range(math.ceil(len(items) / 3)):
+            x, y = slot(3 * row, self.gap)
+            n = min(3, len(items) - 3 * row)
+            width = 63 * n + self.gap * (n - 1) + 2 * bleed
+            commands.append(
+                f"{x - bleed:.2f} {y - bleed:.2f} {width:.2f} {88 + 2 * bleed:.2f} re f"
+            )
+        vectors = []
+        for i, (path, dims) in enumerate(items):
+            x, y = slot(i, self.gap)
+            if dims is None:
+                commands.append(f"q 1 g {x} {y} 63 88 re f Q")
+                vectors.append((path, x, y))
+                continue
+            w, h, width, height, ppi = dims
+            name = Name(f"/Card{i}")
+            objects[name] = writer._add_object(DiskImage(path, w, h))
+            commands.append(
+                f"q {x - bleed:.2f} {y - bleed:.2f} {63 + 2 * bleed:.2f} {88 + 2 * bleed:.2f} re W n "
+                f"{width:.8f} 0 0 {-height:.8f} {x + (63 - width) / 2:.8f} {y + 44 + height / 2:.8f} cm {name} Do Q"
+            )
+        commands.extend(marks(len(items), self.gap))
+        commands.append("Q")
+        content = DecodedStreamObject()
+        content.set_data(("\n".join(commands) + "\n").encode("ascii"))
+        page[Name("/Contents")] = writer._add_object(content)
+        for path, x, y in vectors:
+            card = card_pdf(path)
+            box = card.trimbox
+            transform = (
+                Transformation()
+                .translate(-float(box.left), -float(box.bottom))
+                .scale(63 * MM / float(box.width), 88 * MM / float(box.height))
+                .translate(x * MM, (297 - y - 88) * MM)
+            )
+            page.merge_transformed_page(card, transform, expand=False)
+
+    def save(self, path, items=None):
+        items = self.items if items is None else items
+        if not items:
+            raise ValueError("Keine druckfähige Karte.")
+        if path.exists():
+            raise FileExistsError(path)
+        writer = PdfWriter()
+        writer.add_metadata({"/Title": "Proxyshop · MTG Proxy Studio · 63 × 88 mm"})
+        temp = path.with_suffix(".part")
+        try:
+            for i in range(0, len(items), SLOTS):
+                self.check()
+                self.page(writer, items[i : i + SLOTS])
+            with temp.open("xb") as stream:
+                writer.write(stream)
+            with temp.open("rb") as stream:
+                doc = PdfReader(stream)
+                if len(doc.pages) != math.ceil(len(items) / SLOTS) or any(
+                    abs(float(p.mediabox.width) - A4[0]) > 0.01
+                    or abs(float(p.mediabox.height) - A4[1]) > 0.01
+                    for p in doc.pages
+                ):
+                    raise ValueError("A4-Prüfung fehlgeschlagen.")
+            self.check()
+            temp.rename(path)
+        finally:
+            writer.close()
+            temp.unlink(missing_ok=True)
