@@ -1,6 +1,12 @@
-# Proxyshop für PhotoCraft 0.4.0
+# Proxyshop für PhotoCraft 0.4.1
 
 Diese Version von [Proxyshop](https://github.com/Investigamer/Proxyshop) nutzt PhotoCraft über dessen lokale CLI. Die ursprüngliche Photoshop-Anwendung bleibt über `main.py` verfügbar.
+
+## Zeilenumbrüche der gewählten Ausgabe
+
+Bei modernen Standard- und Universes-Beyond-Vorlagen misst die App die Textzeilen im Referenzbild der gewählten Edition. Sie prüft mögliche Wortumbrüche mit den Breiten der verwendeten Schriften und gleicht die Zeilen in PhotoCraft ab. Manasymbole und feste Absätze bleiben erhalten. Wenn der Regeltext von der gedruckten Fassung abweicht, kann der Flavortext separat übernommen werden. Der Wortlaut bleibt dabei unverändert.
+
+Für neue Umbrüche im Ordner **Karten neu rendern** wählen. Bestehende Bilder, PDFs und direkt übernommene Projekte behalten ihren Satz. Bei fehlender Referenz, unsicherer Zuordnung oder im Editor geändertem Text verwendet die App den automatischen Umbruch. Im Protokoll steht unter **Umbruch**, welche Methode verwendet wurde. Sonderlayouts mit eigener Texterkennung bleiben davon unabhängig.
 
 ## Hybrid-PDF und Trennlinien
 

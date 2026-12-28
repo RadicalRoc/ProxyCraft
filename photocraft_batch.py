@@ -348,6 +348,14 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
 
                     def progress(message):
                         check()
+                        if message.startswith(
+                            (
+                                "Zeilen nach Druckvorlage",
+                                "Flavortext nach Druckvorlage",
+                                "Automatischer Zeilenumbruch",
+                            )
+                        ):
+                            record["Umbruch"] = message
                         if message.startswith("Im PDF gerastert"):
                             record["Rasterebenen"] = message
                         elif "Textebenen" in message or "gerastert" in message:

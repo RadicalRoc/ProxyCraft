@@ -226,7 +226,7 @@ def divider_offset(info, boundary, bounds):
     return round(matrix[5] + matrix[3] * center - dy - dh / 2)
 
 
-def compose(rpc, card, art, template, dpi, icon_file):
+def compose(rpc, card, art, template, dpi, icon_file, progress):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
 
@@ -406,34 +406,69 @@ def compose(rpc, card, art, template, dpi, icon_file):
                 text += "\n"
             runs.append(dict(start=len(text), end=len(text) + len(flavor), italic=True))
             text += flavor
-        info = cmd("type.edit", layer=body, text=text, runs=runs)
         divider = next((item for item in labels if item["name"] == "Divider"), None)
         separate = bool(divider and not classic and wants_divider(card, rules, flavor))
         if divider:
             cmd("layer.setProps", layers=[divider["id"]], visible=separate)
-        if separate:
-            boundary = len(text) - len(flavor)
-            cmd("type.setStyle", layer=body, range=[boundary, len(text)], spaceBefore=4.2)
-            info = cmd("type.info", layer=body)
-        top, bottom = by + 40, by + bh - 45
-        if not classic and (pt or template.startswith("mdfc-")):
-            bottom -= 160
-        # Reflow with the engine's own font metrics, never guess from character count.
-        for step in range(13):
-            x0, y0, x1, y1 = info["bounds"]
-            if (
-                info["lines"]
-                and info["lines"][-1]["end"] >= len(text.rstrip())
-                and y1 - y0 <= bottom - top
-                and x1 <= bx + bw - 12
-                and x0 >= bx + 10
-            ):
-                break
-            cmd("type.setStyle", layer=body, size=8.75 - step * 0.25, leading=8.75 - step * 0.25)
-            info = cmd("type.info", layer=body)
+        from photocraft_wrap import printing_plan, apply_plan
+
+        boundary = len(text) - len(flavor)
+        plan = printing_plan(card, text, runs) if ub or template.lower() == "normal" else None
+        if (
+            plan
+            and not plan.flavor_only
+            and apply_plan(cmd, body, plan, runs, (bx, by, bw, bh), pt)
+        ):
+            progress(f"Zeilen nach Druckvorlage · {len(plan.rows)} Zeilen")
         else:
-            raise ValueError("Text passt nicht vollständig in das Textfeld.")
-        cmd("type.edit", layer=body, move=[0, round((top + bottom - y0 - y1) / 2)])
+            partial = plan and plan.flavor_only
+            if partial:
+                text = plan.text
+            info = cmd("type.edit", layer=body, text=text, runs=runs)
+            if partial:
+                cmd("type.setStyle", layer=body, range=[boundary, len(text)], spaceBefore=0)
+                info = cmd("type.info", layer=body)
+            if separate:
+                cmd(
+                    "type.setStyle",
+                    layer=body,
+                    range=[boundary, boundary + 1 if partial else len(text)],
+                    spaceBefore=4.2,
+                )
+                info = cmd("type.info", layer=body)
+            top, bottom = by + 40, by + bh - 45
+            if not classic and (pt or template.startswith("mdfc-")):
+                bottom -= 160
+            # Reflow with the engine's own font metrics, never guess from character count.
+            for step in range(13):
+                x0, y0, x1, y1 = info["bounds"]
+                if (
+                    info["lines"]
+                    and info["lines"][-1]["end"] >= len(text.rstrip())
+                    and (
+                        not partial
+                        or step >= 10
+                        or sum(line["start"] >= boundary for line in info["lines"])
+                        == len(plan.rows)
+                    )
+                    and y1 - y0 <= bottom - top
+                    and x1 <= bx + bw - 12
+                    and x0 >= bx + 10
+                ):
+                    break
+                cmd(
+                    "type.setStyle", layer=body, size=8.75 - step * 0.25, leading=8.75 - step * 0.25
+                )
+                info = cmd("type.info", layer=body)
+            else:
+                raise ValueError("Text passt nicht vollständig in das Textfeld.")
+            if partial and sum(line["start"] >= boundary for line in info["lines"]) == len(
+                plan.rows
+            ):
+                progress("Flavortext nach Druckvorlage")
+            else:
+                progress("Automatischer Zeilenumbruch")
+            cmd("type.edit", layer=body, move=[0, round((top + bottom - y0 - y1) / 2)])
         if separate:
             info = cmd("type.info", layer=body)
             offset = divider_offset(info, boundary, divider["bounds"])
@@ -689,7 +724,7 @@ def render(
                 if warnings:
                     raise RuntimeError("Importwarnung – " + str(warnings))
                 progress(f"Rahmen, Satz und Illustration · {dpi} ppi …")
-                compose(rpc, card, art, template.stem, dpi, icon_file)
+                compose(rpc, card, art, template.stem, dpi, icon_file, progress)
                 if template.stem != "normal-classic":
                     credits(rpc, card, dpi)
             else:

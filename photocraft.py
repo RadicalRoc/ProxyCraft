@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.4.0. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.4.1. German desktop and command line."""
 
 import argparse
 import io
@@ -52,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("Proxyshop  /  PhotoCraft  0.4.0")
+        root.title("Proxyshop  /  PhotoCraft  0.4.1")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -130,7 +130,7 @@ class Studio:
 
         head = row()
         caption(head, "Proxyshop", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.4.0", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.4.1", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -506,6 +506,11 @@ class Studio:
                     raise ValueError("Nur Textfelder bearbeiten.")
                 edited = {**{k: v for k, v in c.items() if k not in fields}, **values}
                 validate(edited)
+                if any(
+                    c.get(k) != edited.get(k)
+                    for k in ("oracle_text", "printed_text", "flavor_text")
+                ):
+                    values["_custom_text"] = True
                 target = self.cards[self.options.current()]
                 if "_side" in c:
                     target = target["card_faces"][c["_side"]]
