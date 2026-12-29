@@ -21,3 +21,7 @@
 *.pyc    binary export-ignore
 *.pyo    binary export-ignore
 *.pyd    binary
+
+*.ico binary
+*.png binary
+*.jpg binary

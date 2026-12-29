@@ -191,3 +191,12 @@ cython_debug/
 /src/data/hexproof
 # Allow the internal build tools
 !src/data/build/
+
+# Preserved upstream source, never included in the ProxyCraft application.
+!legacy/proxyshop/src/data/build/
+!legacy/proxyshop/src/data/build/**
+*.proxycraft
+*.pcraft
+*.part
+/.tools/
+/build/
