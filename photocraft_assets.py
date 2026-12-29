@@ -5,6 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from photocraft_quality import auto_needed,select,source_line
 from photocraft_catalog import SETTINGS, api, cv2, fetch, np
 
 import resvg_py
@@ -86,13 +87,18 @@ def symbol(card, dest):
     return file
 
 
-def artwork(card, art, dest, mode, dpi, progress):
+def artwork(card, art, dest, mode, dpi, progress, *, online=True, extracted=None):
     if not art:
-        url = card.get("image_uris", {}).get("art_crop")
-        if not url:
-            raise ValueError("Für diese Ausgabe wird eine eigene Illustration benötigt.")
-        art = dest / "artwork.jpg"
-        art.write_bytes(fetch(url, "jpg", 30 * 86400))
+        progress("Illustration und Ausschnitt prüfen …")
+        image,source=select(card,online,extracted)
+        if extracted and source.startswith("Scryfall"):
+            source="Rahmenausschnitt"+source[len("Scryfall"):]
+        progress(source_line(image.size,source))
+        art=dest/"artwork.png"
+        image.save(art,compress_level=2)
+    elif card.get("name"):
+        with Image.open(art) as own:
+            progress(source_line(ImageOps.exif_transpose(own).size,"Eigene Datei"))
     with Image.open(art) as im:
         oriented = im.getexif().get(274, 1) != 1
         if oriented or im.format not in ("JPEG", "PNG", "WEBP"):
@@ -100,7 +106,7 @@ def artwork(card, art, dest, mode, dpi, progress):
             im = ImageOps.exif_transpose(im).convert("RGB")
             im.save(art)
         w, h = im.size
-    if mode == "off" or (mode == "auto" and min(w / 2552, h / 1856) >= min(1, dpi / 1200)):
+    if mode == "off" or (mode == "auto" and not auto_needed((w,h),dpi)):
         return art
     resources = Path(SETTINGS.get("upscayl", "upscayl/resources"))
     exe = resources / "bin/upscayl-bin.exe"

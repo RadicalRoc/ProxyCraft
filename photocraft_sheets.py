@@ -109,7 +109,7 @@ def square_corners(rgb, first, w, h):
     return rgb
 
 
-def encode_image(path, spool, vinyl, check):
+def encode_image(path, spool, vinyl, check,color_transform=None):
     with Image.open(path) as src:
         im = ImageOps.exif_transpose(src) if src.getexif().get(274, 1) != 1 else src
         w, h = im.size
@@ -137,6 +137,8 @@ def encode_image(path, spool, vinyl, check):
                 data = pixel_block(band, vinyl)
                 if width < 64:
                     data = square_corners(data, top, w, h)
+                if color_transform is not None:
+                    data=np.asarray(ImageCms.applyTransform(Image.fromarray(data),color_transform))
                 # TIFF horizontal differencing, 8-bit RGB. Lossless at native resolution.
                 delta = np.empty(data.shape, np.uint8)
                 delta[:, 0] = data[:, 0]
@@ -234,12 +236,13 @@ def white_marks(count, gap):
 class SheetWriter:
     """One spool per job. A bad input never occupies a slot."""
 
-    def __init__(self, directory, vinyl=True, check=lambda: None, gap=0):
+    def __init__(self, directory, vinyl=True, check=lambda: None, gap=0,color_transform=None):
         if not 0 <= gap <= 4:
             raise ValueError("Zwischenraum muss zwischen 0 und 4 mm liegen.")
         self.gap = round(gap, 1)
         self.directory = Path(directory)
-        self.vinyl = vinyl
+        self.color_transform=color_transform
+        self.vinyl = vinyl and color_transform is None
         self.check = check
         self.items = []
         self.overlays = {}
@@ -251,7 +254,7 @@ class SheetWriter:
             self.items.append((path, None))
             return None
         spool = self.directory / f"{len(self.items):06}.flate"
-        dims = encode_image(path, spool, self.vinyl, self.check)
+        dims = encode_image(path, spool, self.vinyl, self.check,self.color_transform)
         if overlay is not None:
             self.overlays[spool] = overlay
         self.items.append((spool, dims))

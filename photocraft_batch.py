@@ -36,6 +36,10 @@ class Options:
     bleed: bool = False
     keep_unmatched: bool = False
     duplex: bool = True
+    online: bool = True
+    sharpen: bool = True
+    profile: Path | None = None
+    color_transform: object = None
 
 
 @dataclass
@@ -579,12 +583,27 @@ def prepare(entry, index, out, opt, progress, record, check, parts):
         folder=opt.templates,
         bleed=opt.bleed,
         print_parts=parts,
+        online=opt.online,
+        sharpen=opt.sharpen,
+        color_transform=opt.color_transform,
     )[0]
 
 
 def add_face(writer, entry, index, out, opt, progress, record, check):
     parts = (writer.directory / f"{index}-base.png", writer.directory / f"{index}-type.pdf")
-    source = prepare(entry, index, out, opt, progress, record, check, parts)
+    def track(message):
+        if message.startswith("Motiv · "):
+            record["Bildquelle"]=message[8:]
+        elif message.startswith("Feinschärfung"):
+            record["Feinschärfung"]="Illustration"
+        elif message.startswith("Upscayl") or "ohne KI" in message:
+            record["Skalierung"]=message
+        elif message.startswith("Sonderrahmen"):
+            record["Sonderrahmen"]=message
+        elif message.startswith("Hybrid-PDF"):
+            record["Schrift"]=message
+        progress(message)
+    source = prepare(entry, index, out, opt, track, record, check, parts)
     if source != entry.path:
         record["Export"] = source.name
     progress("A4 aufbereiten …")
@@ -627,6 +646,9 @@ def add_pair(fronts, backs, entry, index, out, opt, progress, record, check):
                 spool, _ = writer.items.pop()
                 writer.overlays.pop(spool, None)
         raise
+    for key in ("Bildquelle","Skalierung","Feinschärfung","Sonderrahmen","Schrift"):
+        if key in back_record:
+            record[key+" Rückseite"]=back_record[key]
     record["Rückseite"] = back_record.get("Ausgabe", faces[1]["name"])
     if entry.direct:
         record["Ausgabe"] = (
@@ -686,20 +708,28 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
 
     if opt.mode == "force":
         paths = force_entries(paths, opt, notify, check)
+    if opt.profile:
+        if opt.mode!="force":
+            raise ValueError("ICC-Ausgabe benötigt den vollständigen Neusatz aller Karten.")
+        from photocraft_quality import printer_transform
+        opt=replace(opt,vinyl=False,color_transform=printer_transform(opt.profile))
     job = Result(destination(target), [], [])
     out = job.folder / "Karten"
     out.mkdir()
     with (job.folder / "Protokoll.txt").open("w", encoding="utf-8-sig") as log:
         print(
             f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern"
-            + (" · Immer alle neu rendern" if opt.mode == "force" else ""),
+            + (" · Immer alle neu rendern" if opt.mode == "force" else "")
+            + (f" · Drucker-ICC {opt.profile.name}" if opt.profile else "")
+            + (" · MTGPics an" if opt.online else " · MTGPics aus")
+            + (" · Feinschärfung an" if opt.sharpen else " · Feinschärfung aus"),
             file=log,
         )
         try:
             with TemporaryDirectory(dir=job.folder) as temp:
-                sheet = SheetWriter(temp, vinyl=opt.vinyl, check=check, gap=opt.gap)
+                sheet = SheetWriter(temp, vinyl=opt.vinyl, check=check, gap=opt.gap,color_transform=opt.color_transform)
                 fronts, backs = [
-                    SheetWriter(Path(temp) / name, vinyl=opt.vinyl, check=check, gap=DUPLEX_GAP)
+                    SheetWriter(Path(temp) / name, vinyl=opt.vinyl, check=check, gap=DUPLEX_GAP,color_transform=opt.color_transform)
                     for name in ("front", "back")
                 ]
                 for writer in (fronts, backs):
@@ -726,7 +756,7 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
                         if message.startswith("Im PDF gerastert"):
                             record["Rasterebenen"] = message
                         elif "Textebenen" in message or "gerastert" in message:
-                            record["Schrift"] = message
+                            record.setdefault("Schrift",message)
                         notify(i, message)
 
                     progress("Prüfen …")

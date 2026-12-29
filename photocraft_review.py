@@ -1,0 +1,177 @@
+"""Read-only, cancellable source and layout inspection before an A4 job."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image,ImageOps
+from photocraft_catalog import face,locate
+from photocraft_batch import modal,paired_face
+from photocraft_assets import reference
+from photocraft_fullart import reconstruct,footer
+from photocraft_engine import styled_rules
+from photocraft_special import rebuild
+from photocraft_quality import LIBRARY,select,auto_needed,native_ppi,printer_transform
+
+
+def inspect_face(entry,opt):
+    if not entry.card or (entry.direct and opt.mode!="force"):
+        return ("Prüfen" if opt.mode=="force" else "Direkt",entry.path.stem,"–","–","–","Edition wählen" if opt.mode=="force" else "Bestand")
+    card=face(entry.card,entry.side)
+    name=card["name"]
+    label=f"{name} · {card.get('set','').upper()} {card.get('collector_number','')}"
+    template=locate(card,opt.templates)
+    extracted=None
+    with TemporaryDirectory() as temp:
+        dest=Path(temp)
+        if template:
+            layout="PSD · Text"
+        else:
+            path=reference(card,dest)
+            plan=reconstruct(card,path,dest) if not entry.art else None
+            if plan:
+                live=footer(card,plan)
+                return ("Full Art",label,"Rahmen + Motiv","–","–","Text + Fußzeile" if live else "Text · Rasterdetails")
+            result=rebuild(card,path,dest,styled_rules)
+            if not result:
+                raise ValueError("Kein sicherer Neusatz")
+            plan,extracted,_=result
+            layout="Text + Fußzeile" if footer(card,plan) else "Text · Rasterdetails"
+        if entry.art:
+            with Image.open(entry.art) as own:
+                size=ImageOps.exif_transpose(own).size
+            source="Eigene Datei"
+        else:
+            img,source=select(card,opt.online,extracted)
+            size=img.size
+            source=source.replace("Scryfall","Rahmenausschnitt") if extracted else source
+        ai=opt.upscale
+        if ai=="auto":
+            ai="2x" if auto_needed(size,opt.dpi) and size[0]*size[1]*16<=85000000 else "off"
+        rating="Hoch" if native_ppi(size)>=600 else "Mittel" if native_ppi(size)>=400 else "Klein"
+        return (rating,label,source,f"{size[0]} × {size[1]}",{"off":"–","2x":"2×","4x":"4×"}[ai],layout)
+
+
+def quality_window(parent):
+    from photocraft_batch_ui import button, text, INK, TEAL
+    win=tk.Toplevel(parent.win,bg="white")
+    win.title("ProxyCraft   /   Bildqualität")
+    win.geometry(f"{min(1140,win.winfo_screenwidth()-60)}x{min(720,win.winfo_screenheight()-90)}")
+    win.minsize(890,510)
+    win.transient(parent.win)
+    win.grab_set()
+    def row(bg="white"):
+        area=tk.Frame(win,bg=bg,padx=16,pady=7)
+        area.pack(fill="x")
+        return area
+    head=row(INK)
+    text(head,"Bildqualität",16,True,"white").pack(side="left")
+    def close():
+        win.destroy()
+        parent.win.grab_set()
+    win.protocol("WM_DELETE_WINDOW",close)
+    button(head,"Zurück zum Bogen",close).pack(side="right")
+    controls=row()
+    def open_library():
+        LIBRARY.mkdir(parents=True,exist_ok=True)
+        os.startfile(LIBRARY)
+    button(controls,"Lokale Motive …",open_library).pack(side="right")
+    for title,var in [("MTGPics automatisch prüfen",parent.app.online),("Nur Illustration nachschärfen",parent.app.sharpen)]:
+        tk.Checkbutton(controls,text=title,variable=var,bg="white",fg=INK,command=lambda:restart()).pack(side="left",padx=4)
+    text(row(),"Nur Set und Nummer gehen an MTGPics. Lokale Motive z. B. als msh-232.png oder znr-264-back.jpg ablegen.",9,fg=TEAL).pack(anchor="w")
+    setting=row("#eef4f3")
+    profile=text(setting,"",9,True,TEAL)
+    def update():
+        profile.configure(text=("RGB-Druckerprofil · "+parent.profile.name[:43]+" · Vinyl aus" if parent.profile else "Farben wie im Druckbogen · kein ICC-Profil"))
+    def clear():
+        parent.profile=None
+        update()
+    def choose():
+        name=filedialog.askopenfilename(parent=win,title="Gemessenes RGB-Druckerprofil",filetypes=[("ICC / ICM","*.icc *.icm")])
+        if not name:return
+        try:
+            printer_transform(name)
+        except Exception as exc:
+            messagebox.showerror("Druckerprofil",str(exc),parent=win)
+            return
+        if messagebox.askokcancel("Farbmanagement im Druck-PDF","Nur für den vollständigen Neusatz. Vinyl wird deaktiviert. Zusätzliche Farbkorrektur im Druckdialog und Treiber ausschalten. Profil verwenden?",parent=win):
+            parent.profile=Path(name)
+            parent.vinyl.set(False)
+            update()
+    button(setting,"ICC laden …",choose).pack(side="left")
+    button(setting,"Entfernen",clear).pack(side="left",padx=6)
+    profile.pack(side="left",padx=5)
+    update()
+    state=row()
+    note=text(state,"",10,True,TEAL)
+    button(state,"Erneut prüfen",lambda:restart()).pack(side="right")
+    note.pack(side="left")
+    text(row(),"Vorprüfung vor KI-Skalierung · Hoch ab ca. 600 ppi, Mittel ab 400 ppi im Standardfenster. Symbole können Rasterbilder bleiben.",9).pack(anchor="w")
+    area=tk.Frame(win,bg="white",padx=16,pady=8)
+    area.pack(fill="both",expand=True)
+    titles=["Nr.","Quelle","Karte und Edition","Bildquelle","Pixel","KI","Geplanter Satz"]
+    table=ttk.Treeview(area,columns=titles,show="headings",selectmode="browse")
+    scroll=ttk.Scrollbar(area,orient="vertical",command=table.yview)
+    table.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right",fill="y")
+    table.pack(fill="both",expand=True)
+    for title,width in zip(titles,[45,78,300,245,105,43,145]):
+        table.heading(title,text=title,anchor="w")
+        table.column(title,width=width,minwidth=38,stretch=title in ("Karte und Edition","Bildquelle"),anchor="w")
+    for level,color in [("Hoch",TEAL),("Mittel","#805906"),("Klein","#99491f"),("Prüfen","#ad2c28")]:
+        table.tag_configure(level,foreground=color)
+    indexes={}
+    def jump(event):
+        key=table.identify_row(event.y)
+        if key in indexes:
+            i=indexes[key]
+            close()
+            parent.filter.set("")
+            parent.go_to(i)
+            parent.edit(i)
+    table.bind("<Double-1>",jump)
+    version=0
+    def restart():
+        nonlocal version
+        version+=1
+        current=version
+        table.delete(*table.get_children())
+        indexes.clear()
+        opt=parent.options()
+        counts={"Hoch":0,"Klein":0,"Prüfen":0,"MTGPics":0}
+        def step(i=0,side=0):
+            if current!=version:return
+            if i>=len(parent.paths):
+                note.configure(text=f"{len(indexes)} Seiten geprüft   ·   {counts['MTGPics']} MTGPics   ·   {counts['Hoch']} hoch   ·   {counts['Klein']} klein   ·   {counts['Prüfen']} offen")
+                return
+            entry=parent.choices.get(i) or parent.entries.get(i)
+            if not entry and i not in parent.errors:
+                note.configure(text=f"Editionen werden ermittelt   ·   {i+1} / {len(parent.paths)}")
+                win.after(180,lambda:step(i,side))
+                return
+            duplex=opt.duplex and modal(entry)
+            if duplex:entry=paired_face(entry,side)
+            task=parent.app.pool.submit(inspect_face,entry,opt) if entry else None
+            note.configure(text=f"Prüfe Bildquelle   ·   {i+1} / {len(parent.paths)}   ·   {counts['MTGPics']} bessere Motive von MTGPics")
+            def poll():
+                if current!=version:return
+                if task and not task.done():
+                    win.after(75,poll)
+                    return
+                try:
+                    if not task: raise ValueError(parent.errors.get(i,"Edition prüfen"))
+                    values=task.result()
+                except Exception as exc:
+                    values=("Prüfen",parent.paths[i].stem,str(exc)[:65],"–","–","Edition prüfen")
+                level=values[0]
+                if level in counts:counts[level]+=1
+                if values[2]=="MTGPics":counts["MTGPics"]+=1
+                number=f"{i+1}"+(("b" if side else "a") if duplex else "")
+                key=table.insert("","end",values=(number,*values),tags=(level,))
+                indexes[key]=i
+                if duplex and not side: step(i,1)
+                else:step(i+1)
+            win.after(30,poll)
+        step()
+    restart()

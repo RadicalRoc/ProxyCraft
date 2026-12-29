@@ -9,11 +9,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from photocraft_catalog import face, locate, template_spec, type_label
 from photocraft_assets import UPSCALE_MODES, art_window, artwork, reference, symbol
-from photocraft_fullart import reconstruct, typeset
+from photocraft_fullart import reconstruct, typeset, footer
+from photocraft_quality import finish_art
 from photocraft_psd import compact
 
 os.environ["PROXYSHOP_BACKEND"] = "photocraft"
@@ -303,7 +304,7 @@ def classic_credits(cmd, legal, card):
     put("Collector", f"{number} • {code}" if number and code else "")
 
 
-def compose(rpc, card, art, template, dpi, icon_file, progress):
+def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True, dest=None):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
 
@@ -648,6 +649,12 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
     cmd("layer.select", layer=anchor)
     with Image.open(art) as im:
         zoom = max((w + 8) / im.width, (h + 8) / im.height)
+    if sharpen and dest is not None:
+        progress("Feinschärfung · nur Illustration")
+        # Match PhotoCraft's cover scale and central crop, retaining the same overscan.
+        size=(round((w+8)*scale),round((h+8)*scale))
+        art=finish_art(art,dest,dpi,size,True)
+        zoom=1/scale
     rpc(
         "doc.place",
         path=str(art),
@@ -738,9 +745,10 @@ def credits(rpc, card, dpi):
         )
 
 
-def fallback(rpc, card, art, dest, dpi, mode, progress):
+def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=True):
     ref = reference(card, dest)
     window = None
+    extracted = None
     plan = None
     if card.get("_raster"):
         window = art_window(card, ref) if art else None
@@ -761,8 +769,12 @@ def fallback(rpc, card, art, dest, dpi, mode, progress):
                     "Kein sicherer Neusatz für diese Ausgabe. Bitte eine andere Edition wählen."
                 )
             plan, extracted, window = parts
-            art = art or extracted
+            progress("Sonderrahmen · separates Motiv")
         ref = plan[0]
+        if footer(card,plan):
+            progress("Sonderrahmen · Künstler und Copyright neu gesetzt")
+        if not window:
+            progress("Motiv · Full Art im Rahmen · Referenzauflösung")
         progress("Originalrahmen mit bearbeitbaren Textebenen …")
     k = dpi / 1200
     width, height = round(3264 * k), round(4440 * k)
@@ -783,13 +795,10 @@ def fallback(rpc, card, art, dest, dpi, mode, progress):
     name_mask = typeset(rpc, plan, width, height, ww * k, hh * k, dpi) if plan else None
     if window:
         x, y, w, h = window
-        art = artwork(card, art, dest, mode, dpi, progress)
-        with Image.open(art) as im:
-            patch = ImageOps.fit(
-                im.convert("RGB"), (round(ww * w * k), round(hh * h * k)), Image.Resampling.LANCZOS
-            )
-            file = dest / "Illustration.png"
-            patch.save(file)
+        art=artwork(card,art,dest,mode,dpi,progress,online=online,extracted=extracted)
+        if sharpen:
+            progress("Feinschärfung · nur Illustration")
+        file=finish_art(art,dest,dpi,(round(ww*w*k),round(hh*h*k)),sharpen)
         rpc(
             "doc.place",
             path=str(file),
@@ -818,6 +827,9 @@ def render(
     bleed=True,
     pdf=True,
     print_parts=None,
+    online=True,
+    sharpen=True,
+    color_transform=None,
 ):
     if dpi not in range(300, 2401) or upscale not in UPSCALE_MODES:
         raise ValueError("Auflösung oder Upscaler ungültig.")
@@ -844,7 +856,7 @@ def render(
         if template:
             progress("Set-Symbol und Illustration …")
             icon_file = symbol(card, dest)
-            art = artwork(card, art, dest, upscale, dpi, progress)
+            art = artwork(card, art, dest, upscale, dpi, progress,online=online)
             frame = get_frame_details(card)
             keep = {frame[k] for k in ("twins", "background", "pinlines")}
             if card.get("_other"):
@@ -866,11 +878,11 @@ def render(
                 if warnings:
                     raise RuntimeError("Importwarnung – " + str(warnings))
                 progress(f"Rahmen, Satz und Illustration · {dpi} ppi …")
-                compose(rpc, card, art, template.stem, dpi, icon_file, progress)
+                compose(rpc, card, art, template.stem, dpi, icon_file, progress,sharpen=sharpen,dest=dest)
                 if template.stem != "normal-classic":
                     credits(rpc, card, dpi)
             else:
-                name_mask = fallback(rpc, card, art, dest, dpi, upscale, progress)
+                name_mask = fallback(rpc, card, art, dest, dpi, upscale, progress,online=online,sharpen=sharpen)
             width, height = dimensions(dpi, bleed)
             if not bleed:
                 fullw, fullh = dimensions(dpi, True)
@@ -898,7 +910,7 @@ def render(
             if pdf:
                 from photocraft_pdf import capture, save_card
 
-                background, overlay = capture(rpc, dest, icon_file, progress, name_mask=name_mask)
+                background, overlay = capture(rpc, dest, icon_file, progress, name_mask=name_mask,color_transform=color_transform)
                 if print_parts is None:
                     save_card(dest / targets[-1].name, background, overlay)
                 else:

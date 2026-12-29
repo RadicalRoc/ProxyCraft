@@ -140,7 +140,7 @@ def write_span(canvas, font, string, xs, baseline, sx, sy, rgb):
         offset += len(encoded)
 
 
-def capture(rpc, dest, icon, progress, *, name_mask=None):
+def capture(rpc, dest, icon, progress, *, name_mask=None,color_transform=None):
     """Run after saving the project and PNG. Only the private session is changed."""
     doc = rpc("doc.inspect")
     w, h = doc["width"], doc["height"]
@@ -196,6 +196,11 @@ def capture(rpc, dest, icon, progress, *, name_mask=None):
             path.close()
             canvas.clipPath(path, stroke=0, fill=0, fillMode=0)  # even-odd
         for span in spans:
+            if color_transform is not None:
+                from PIL import Image, ImageCms
+                pixel=Image.new("RGB",(1,1),tuple(round(channel*255) for channel in span[-1]))
+                color=ImageCms.applyTransform(pixel,color_transform).getpixel((0,0))
+                span=(*span[:-1],tuple(channel/255 for channel in color))
             write_span(canvas, *span)
         if clip_name:
             canvas.restoreState()

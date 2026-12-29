@@ -314,6 +314,7 @@ class Editions:
 class BatchWindow:
     def __init__(self, app, startup=False, source=None, selection=None, render_all=True):
         self.app = app
+        self.profile=None
         self.lang = app.lang.get()
         self.source = source or app.folder
         self.target = next(
@@ -335,7 +336,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.5.7")
+        win.title("ProxyCraft   ·   Druckbögen   /   0.6.0")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -348,10 +349,14 @@ class BatchWindow:
         text(header, "ProxyCraft", 17, True, "white").pack(side="left")
         text(header, "   /   Druckbögen", 12, False, "#9fbdc6").pack(side="left")
         button(header, "Einzelkarte  ↗", self.single).pack(side="right")
+        from photocraft_review import quality_window
+        self.quality=button(header,"Bildqualität",lambda:quality_window(self))
+        self.quality.pack(side="right",padx=4)
+        self.controls.append((self.quality,"normal"))
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
         self.review_button = button(header, "Offene Editionen", self.review, True)
-        text(header, "PhotoCraft    0.5.7", 9, False, "#aac8cf").pack(side="right", padx=18)
+        text(header, "PhotoCraft    0.6.0", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)
@@ -621,6 +626,9 @@ class BatchWindow:
             a.bleed.get(),
             keep_unmatched=not self.force,
             duplex=self.duplex.get(),
+            online=self.app.online.get(),
+            sharpen=self.app.sharpen.get(),
+            profile=self.profile,
         )
 
     def pick(self, source):
@@ -1100,6 +1108,9 @@ class BatchWindow:
 
     def start(self):
         if self.busy or not self.paths:
+            return
+        if self.profile and (not self.force or self.vinyl.get()):
+            messagebox.showwarning("ICC-Profil","Für das Druckerprofil bitte „Immer alle neu rendern“ wählen und Vinyl ausschalten. Alternativ das ICC-Profil unter Bildqualität entfernen.",parent=self.win)
             return
         if self.force and self.unresolved():
             self.review()

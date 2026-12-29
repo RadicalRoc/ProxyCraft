@@ -209,6 +209,41 @@ def reconstruct(c, reference, dest):
     return background, lines, foreground
 
 
+def footer(card,plan):
+    # Small type from measured black footers only. Never infer the physical
+    # printing year from a re-release or overwrite the brush / legal marks.
+    years={("pmei","2026-26"):2026,("msc","155"):2026,("tdc","194"):2025,
+        ("dsk","136"):2024,("tmt","89"):2026,("ttrc","1"):2026,
+        ("tmsh","20"):2026,("sld","1736"):2024,("plst","TLCC-1"):2023}
+    key=card.get("set"),card.get("collector_number")
+    if key not in years or card.get("lang")!="en" or not card.get("artist"):
+        return False
+    from photocraft_pdf import font_file
+    path,lines,_=plan
+    with Image.open(path) as im:
+        rgb=np.array(im.convert("RGB"))
+    mask=np.zeros(rgb.shape[:2],np.uint8)
+    added=[]
+    for role,value,x,right,y,fontname,filename,size in [
+        ("Artist",card["artist"],164,336,988,"Beleren Small Caps","Beleren Small Caps.ttf",18.3),
+        ("Copyright",f"™ & © {years[key]} Wizards of the Coast",440,697,
+          970 if key==("tdc","194") else 988,"Plantin MT Pro","PlantinMTProRg.TTF",16.75)]:
+        area=rgb[y:y+22,x:right].min(2)
+        ys,xs=np.where(area>140)
+        if not len(xs) or not 9<=np.ptp(ys)<=16 or np.median(area)>55:
+            return False
+        width=int(np.ptp(xs))+2
+        if not .90<width/font_file(filename).stringWidth(value,size)<1.1:
+            return False
+        ink=cv2.dilate((area>65).astype(np.uint8),np.ones((3,3),np.uint8))
+        mask[y:y+22,x:right]=ink*255
+        baseline=y+int(ys.max())+1
+        added.append(Line(role,value,x+int(xs.min())-1,baseline,width,size,font=fontname))
+    Image.fromarray(cv2.inpaint(rgb,mask,3,cv2.INPAINT_TELEA)).save(path)
+    lines.extend(added)
+    return True
+
+
 def typeset(rpc, plan, width, height, ww, hh, dpi):
     background, lines, fg = plan
     with Image.open(background) as im:
@@ -228,7 +263,7 @@ def typeset(rpc, plan, width, height, ww, hh, dpi):
             name=line.role,
             text=line.text,
             font=line.font or fontname,
-            fontStyle="Regular" if body else "Bold",
+            fontStyle="Regular" if body or line.role=="Copyright" else "Bold",
             color=line.color,
             size=line.size * scale * 72 / dpi,
         )
