@@ -67,6 +67,71 @@ class HybridTests(unittest.TestCase):
             return
         self.fail(command)
 
+    def test_pdf_font_assignments(self):
+        for family, weight, italic, expected in [
+            ("Beleren Proxy", 700, False, "BelerenProxy-Bold"),
+            ("Beleren Small Caps", 700, False, "BelerenSmallCaps-Bold"),
+            ("Gotham", 350, False, "Gotham-Medium"),
+            ("Plantin MT Pro", 400, False, "PlantinMTPro-Regular"),
+            ("Plantin MT Pro", 400, True, "PlantinMTPro-Italic"),
+            ("Plantin MT Pro", 700, False, "PlantinMTPro-Bold"),
+            ("Plantin MT Pro", 600, True, "PlantinMTPro-SemiboldIt"),
+            ("Magic:the Gathering", 400, False, "Magic:theGathering"),
+            ("Matrix", 700, False, "Matrix-Bold"),
+        ]:
+            with self.subTest(expected=expected):
+                style = dict(self.style, font_family=family, weight=weight, italic=italic)
+                self.assertEqual(typeface(style).face.name.decode(), expected)
+
+    def test_classic_credits_keep_template_faces_and_fit(self):
+        from photocraft_engine import classic_credits
+
+        group = dict(
+            id="legal",
+            children=[
+                dict(id=name, name=name, bounds=[0, 0, 2407, 280])
+                for name in ("Artist", "Set", "Collector", "Collector Reference")
+            ],
+        )
+        visible, values, sizes = {}, {}, {}
+
+        def cmd(action, layer, **kw):
+            if action == "layer.setProps":
+                visible[layer] = kw["visible"]
+            elif action == "type.edit":
+                values[layer] = kw["text"]
+                return dict(
+                    bounds=[0, 0, 2000 if layer == "Artist" else 450, 60],
+                    runs=[dict(style=dict(size_pt=6))],
+                )
+            else:
+                self.assertEqual(action, "type.setStyle")
+                self.assertEqual(set(kw), {"size"})
+                sizes[layer] = kw["size"]
+
+        classic_credits(
+            cmd, group, dict(artist="Eric Deschamps", set="rvr", collector_number="319", power="0")
+        )
+        self.assertEqual(visible, dict(legal=True, Artist=True, Set=False, Collector=True))
+        self.assertEqual(values, dict(Artist="Illus. Eric Deschamps", Collector="319 • RVR"))
+        self.assertLess(sizes["Artist"], 6)
+        classic_credits(cmd, group, dict(set="rvr", lang="de"))
+        self.assertEqual(visible, dict(legal=True, Artist=False, Set=True, Collector=False))
+        self.assertEqual(values["Set"], "RVR • DE")
+
+    def test_italic_runs_keep_symbols_upright(self):
+        from photocraft_engine import styled_rules
+
+        _, runs = styled_rules("Landfall — Draw. (Pay {U}.)")
+        self.assertEqual([r["fontStyle"] for r in runs if r["italic"]], ["Italic"] * 3)
+        self.assertTrue(
+            all(
+                r["font"] == "Proxyglyph" and r["fontStyle"] == "Regular"
+                for r in runs
+                if not r["italic"]
+            )
+        )
+
     def test_divider_requires_both_sections(self):
         for frame, rules, flavor, expected in [
             ("2015", "Add mana.", "A story.", True),

@@ -164,7 +164,7 @@ def styled_rules(source):
     for run in runs:
         slant[run["start"] : run["end"]] = bytes(run["end"] - run["start"])
     for match in re.finditer(rb"\x01+", slant):
-        runs.append(dict(start=match.start(), end=match.end(), italic=True))
+        runs.append(dict(start=match.start(), end=match.end(), fontStyle="Italic", italic=True))
     return text, sorted(runs, key=lambda r: r["start"])
 
 
@@ -276,6 +276,33 @@ def divider_offset(info, boundary, bounds):
     return round(matrix[5] + matrix[3] * center - dy - dh / 2)
 
 
+def classic_credits(cmd, legal, card):
+    """Reuse the centered, live type from normal-classic.psd."""
+    group = legal["children"]
+    code = card.get("set", "").upper()
+    number = card.get("collector_number", "")
+    artist = card.get("artist", "")
+    width = child(group, "Collector Reference")["bounds"][2]
+    # Keep both ends clear of a creature's power/toughness and promo star.
+    limit = min(width, 1740 if "power" in card else 2150)
+    cmd("layer.setProps", layer=legal["id"], visible=True)
+
+    def put(role, value):
+        layer = child(group, role)["id"]
+        cmd("layer.setProps", layer=layer, visible=bool(value))
+        if not value:
+            return
+        info = cmd("type.edit", layer=layer, text=value)
+        left, _, right, _ = info["bounds"]
+        if right - left > limit:
+            size = info["runs"][0]["style"]["size_pt"] * limit / (right - left)
+            cmd("type.setStyle", layer=layer, size=size)
+
+    put("Artist", "Illus. " + artist if artist else "")
+    put("Set", f"{code} • {card.get('lang', 'en').upper()}" if code and not number else "")
+    put("Collector", f"{number} • {code}" if number and code else "")
+
+
 def compose(rpc, card, art, template, dpi, icon_file, progress):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
@@ -297,7 +324,8 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
     pt = "power" in card
     legend = "Legendary" in kind
     land = "Land" in kind.split(" — ")[0].split()
-    show, hide = [], [child(outer, "Legal")["id"]]
+    legal = child(outer, "Legal")
+    show, hide = [], [] if template == "normal-classic" else [legal["id"]]
 
     def choose(group, name):
         items = child(layers, group)["children"]
@@ -362,7 +390,16 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
             re.findall(r"\{[WUBRGC]\}", other.get("oracle_text", ""))[:3]
         )
         value, styles = styled(opposite)
-        cmd("type.edit", layer=child(marker, "Right")["id"], text=value, runs=styles)
+        right_marker = child(marker, "Right")["id"]
+        cmd(
+            "type.setStyle",
+            layer=right_marker,
+            font="Proxyglyph",
+            fontStyle="Regular",
+            weight=400,
+            italic=False,
+        )
+        cmd("type.edit", layer=right_marker, text=value, runs=styles)
 
     def label(name, enabled=True):
         layer = child(labels, name)
@@ -418,12 +455,33 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
             bool(rules or flavor),
         )
     )
-    cmd("layer.setProps", layers=hide, visible=False)
+    if hide:
+        cmd("layer.setProps", layers=hide, visible=False)
     cmd("layer.setProps", layers=show, visible=True)
 
-    if ub:
-        cmd("type.setStyle", layers=[name, typ, power], font="Beleren Proxy", weight=700)
-        cmd("type.setStyle", layer=body, font="Plantin MT Pro", size=9, leading=9)
+    if classic:
+        classic_credits(cmd, legal, card)
+    else:
+        headlines = [name, typ] + ([power] if pt and power is not None else [])
+        cmd(
+            "type.setStyle",
+            layers=headlines,
+            font="Beleren Proxy",
+            fontStyle="Bold",
+            weight=700,
+            italic=False,
+        )
+    if body is not None and (rules or flavor):
+        settings = dict(size=9, leading=9) if ub else {}
+        cmd(
+            "type.setStyle",
+            layer=body,
+            font="Plantin MT Pro",
+            fontStyle="Regular",
+            weight=400,
+            italic=False,
+            **settings,
+        )
     suffix = " Land" if land and classic else ""
     sx, sy, sw, sh = child(labels, "Expansion Reference" + suffix)["bounds"]
     if ub:
@@ -470,7 +528,9 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
         if flavor:
             if text:
                 text += "\n"
-            runs.append(dict(start=len(text), end=len(text) + len(flavor), italic=True))
+            runs.append(
+                dict(start=len(text), end=len(text) + len(flavor), fontStyle="Italic", italic=True)
+            )
             text += flavor
         divider = next((item for item in labels if item["name"] == "Divider"), None)
         separate = bool(divider and not classic and wants_divider(card, rules, flavor))
@@ -567,6 +627,8 @@ def compose(rpc, card, art, template, dpi, icon_file, progress):
             if pw
             else [child(layers, "Text and Icons")["id"]]
         )
+        if classic:
+            live.append(legal["id"])
         if pw:
             cmd("layer.moveTo", layer=live[1], target=branch["id"], position="above")
         for item in layers:

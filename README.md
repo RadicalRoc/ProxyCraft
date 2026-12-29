@@ -1,4 +1,10 @@
-# Proxyshop für PhotoCraft 0.5.3
+# Proxyshop für PhotoCraft 0.5.4
+
+## Kartenschriften in 0.5.4
+
+Moderne Karten verwenden Beleren Proxy Bold für Name, Typzeile und Stärke/Widerstand. Regeltext steht in Plantin MT Pro Regular, Flavortext und Erinnerungstext in Plantin MT Pro Italic. Die Fußzeile verwendet Beleren Small Caps für Künstlernamen und Gotham Medium für Sammlernummer, Set und Sprache. Für einzelne fehlende Zeichen im Künstlernamen kann die PDF eine Ersatzschrift einsetzen. Manasymbole einschließlich der MDFC-Hinweise verwenden Proxyglyph und bleiben mit ihren Effekten im Bild.
+
+Die Retro-Vorlage normal-classic behält ihre eigenen Schriften. Der Name steht in Magic:the Gathering, die Typzeile und der Künstlername in Plantin MT Pro, Stärke/Widerstand in Plantin MT Pro Bold. Die Mitte der Fußzeile zeigt wieder den Künstler und darunter Sammlernummer und Set in Gotham Medium. Diese Angaben folgen dem Proxyshop-Layout und können von der gedruckten Edition abweichen. Fertige Bilddateien und rein gerasterte Sonderlayouts behalten ihre vorhandene Schrift.
 
 ## Spielsteine in 0.5.3
 

@@ -294,7 +294,13 @@ def apply_plan(cmd, body, plan, runs, box, creature):
     info = cmd("type.edit", layer=body, text=text, runs=runs)
     for match in re.finditer(r"\([^()]+\)", text):
         if not any(r["start"] < match.end() and r["end"] > match.start() for r in runs):
-            cmd("type.setStyle", layer=body, range=list(match.span()), italic=True)
+            cmd(
+                "type.setStyle",
+                layer=body,
+                range=list(match.span()),
+                fontStyle="Italic",
+                italic=True,
+            )
     gaps = [b.baseline - a.baseline for a, b in zip(rows, rows[1:])]
     lead = min([round(plan.pixels)] + gaps)
     points = 4 / (info["pxPerPt"] * info["transform"][3])
@@ -366,6 +372,7 @@ def apply_plan(cmd, body, plan, runs, box, creature):
         spaceBefore=2.38,
         size=9,
         leading=9,
+        fontStyle="Regular",
         italic=False,
     )
     return False
