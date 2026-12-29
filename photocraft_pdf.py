@@ -140,7 +140,7 @@ def write_span(canvas, font, string, xs, baseline, sx, sy, rgb):
         offset += len(encoded)
 
 
-def capture(rpc, dest, icon, progress):
+def capture(rpc, dest, icon, progress, *, name_mask=None):
     """Run after saving the project and PNG. Only the private session is changed."""
     doc = rpc("doc.inspect")
     w, h = doc["width"], doc["height"]
@@ -183,8 +183,22 @@ def capture(rpc, dest, icon, progress):
                     )
         else:
             hidden.append(layer["id"])
+        # Live PDF type sits above the flattened artwork. Exclude the
+        # foreground from just this layer, keeping every glyph selectable.
+        clip_name = name_mask and layer["name"] == "Name"
+        if clip_name:
+            canvas.saveState()
+            path = canvas.beginPath()
+            path.rect(0, 0, w, h)
+            path.moveTo(*name_mask[0])
+            for point in name_mask[1:]:
+                path.lineTo(*point)
+            path.close()
+            canvas.clipPath(path, stroke=0, fill=0, fillMode=0)  # even-odd
         for span in spans:
             write_span(canvas, *span)
+        if clip_name:
+            canvas.restoreState()
         texts += 1
     canvas.showPage()
     canvas.save()

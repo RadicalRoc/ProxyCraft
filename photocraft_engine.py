@@ -780,8 +780,7 @@ def fallback(rpc, card, art, dest, dpi, mode, progress):
         fit=False,
         smartObject=False,
     )
-    if plan:
-        typeset(rpc, plan, width, height, ww * k, hh * k, dpi)
+    name_mask = typeset(rpc, plan, width, height, ww * k, hh * k, dpi) if plan else None
     if window:
         x, y, w, h = window
         art = artwork(card, art, dest, mode, dpi, progress)
@@ -802,6 +801,7 @@ def fallback(rpc, card, art, dest, dpi, mode, progress):
             fit=False,
             smartObject=False,
         )
+    return name_mask
 
 
 def render(
@@ -855,6 +855,7 @@ def render(
                 source = template
         else:
             source = dest / "original.png"
+        name_mask = None
         with session(source, art or source, dest) as rpc:
             if template:
                 progress("PhotoCraft öffnet " + template.name + " …")
@@ -869,16 +870,19 @@ def render(
                 if template.stem != "normal-classic":
                     credits(rpc, card, dpi)
             else:
-                fallback(rpc, card, art, dest, dpi, upscale, progress)
+                name_mask = fallback(rpc, card, art, dest, dpi, upscale, progress)
             width, height = dimensions(dpi, bleed)
             if not bleed:
                 fullw, fullh = dimensions(dpi, True)
+                dx, dy = round((fullw - width) / 2), round((fullh - height) / 2)
+                if name_mask:
+                    name_mask = [(x - dx, y - dy) for x, y in name_mask]
                 rpc(
                     "engine.execute",
                     command="image.crop",
                     params=dict(
-                        x=round((fullw - width) / 2),
-                        y=round((fullh - height) / 2),
+                        x=dx,
+                        y=dy,
                         width=width,
                         height=height,
                         deleteCroppedPixels=False,
@@ -894,7 +898,7 @@ def render(
             if pdf:
                 from photocraft_pdf import capture, save_card
 
-                background, overlay = capture(rpc, dest, icon_file, progress)
+                background, overlay = capture(rpc, dest, icon_file, progress, name_mask=name_mask)
                 if print_parts is None:
                     save_card(dest / targets[-1].name, background, overlay)
                 else:

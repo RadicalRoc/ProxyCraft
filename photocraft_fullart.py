@@ -13,6 +13,11 @@ from PIL import Image, ImageFont
 from photocraft_catalog import cv2, np, type_label
 
 
+# PMEI 2026-26, in reference pixels. Use the same silhouette for the
+# PhotoCraft foreground and the knockout in the PDF name layer.
+HOOD = ((391, 109), (411, 87), (421, 79), (437, 72), (450, 72), (459, 75), (466, 87), (476, 109))
+
+
 @dataclass
 class Line:
     role: str
@@ -192,24 +197,7 @@ def reconstruct(c, reference, dest):
     foreground = None
     if special:
         alpha = np.zeros_like(mask)
-        cv2.fillPoly(
-            alpha,
-            [
-                np.int32(
-                    [
-                        (391, 109),
-                        (411, 87),
-                        (421, 79),
-                        (437, 72),
-                        (450, 72),
-                        (459, 75),
-                        (466, 87),
-                        (476, 109),
-                    ]
-                )
-            ],
-            255,
-        )
+        cv2.fillPoly(alpha, [np.int32(HOOD)], 255)
         mask[alpha > 0] = 0
         foreground = dest / "Foreground.png"
         Image.fromarray(np.dstack((rgb, alpha))[56:111, 380:485]).save(foreground)
@@ -273,3 +261,5 @@ def typeset(rpc, plan, width, height, ww, hh, dpi):
             fit=False,
             smartObject=False,
         )
+        return [(left + scale * x, top + scale * y) for x, y in HOOD]
+    return None

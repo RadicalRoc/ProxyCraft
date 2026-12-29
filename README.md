@@ -1,4 +1,6 @@
-# Proxyshop für PhotoCraft 0.5.6
+# Proxyshop für PhotoCraft 0.5.7
+
+Bei Doctor Doom, King of Latveria (PMEI 2026-26) verdeckt die Kapuze auch im Einzelkarten- und A4-PDF die entsprechenden Buchstaben. Der Name bleibt als vollständiger Text auswählbar.
 
 ## Immer alle neu rendern
 

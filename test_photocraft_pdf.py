@@ -151,6 +151,34 @@ class HybridTests(unittest.TestCase):
         self.assertEqual(divider_offset(info, 20, bounds), -70)
         self.assertIsNone(divider_offset(info, 40, bounds))
 
+    def test_foreground_clips_only_live_title(self):
+        import io
+
+        polygon = [(45, 50), (74, 25), (97, 50)]
+
+        def two_layers(method, **kwargs):
+            result = self.rpc(method, **kwargs)
+            if method == "doc.inspect":
+                result["layers"][0].update(name="Type", visible=True)
+            return result
+
+        for mask in [None, polygon]:
+            _, data = capture(two_layers, self.root, None, lambda _: None, name_mask=mask)
+            page = PdfReader(io.BytesIO(data)).pages[0]
+            self.assertEqual(page.extract_text().count("Sol Ring"), 2)
+            commands = page.get_contents().operations
+            ops = [op for args, op in commands]
+            self.assertEqual(ops.count(b"W*"), int(mask is not None))
+            if mask:
+                start, end = ops.index(b"q"), ops.index(b"Q")
+                self.assertLess(start, ops.index(b"W*"))
+                self.assertLess(ops.index(b"W*"), ops.index(b"TJ"))
+                self.assertEqual(ops[start:end].count(b"TJ"), 1)
+                self.assertEqual(ops[end:].count(b"TJ"), 1)
+                self.assertEqual(
+                    [tuple(args) for args, op in commands if op in (b"m", b"l")], polygon
+                )
+
     def test_selectable_and_embedded(self):
         bg, overlay = capture(self.rpc, self.root, None, lambda m: None)
         self.assertEqual(self.hidden, [1])
