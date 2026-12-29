@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from PIL import Image, ImageCms, ImageOps
 from PIL.PngImagePlugin import PngInfo
 from photocraft_catalog import HOME, cv2, np, fetch
-from photocraft_match import png_crop, registered_art
+from photocraft_match import alias_crop, png_crop, registered_art
 from photocraft_sources import PICS, PORTFOLIOS, candidates, download
 
 LIBRARY = HOME / "Artworks"
@@ -100,6 +100,8 @@ EXCLUDED_URLS = {
     PICS + "pics/art/rtr/184.jpg",
     PICS + "pics/art/ivg/017.jpg",
     PICS + "pics/art/fda/114_1.jpg",
+    PICS + "pics/art/fvr/012_1.jpg",  # Two Sol Ring wallpapers, also served for SCD.
+    PICS + "pics/art/fvr/012_2.jpg",
 }
 EXCLUDED_LEGACY = {
     # Legacy PNGs have no URL. These keys refer to the first three images above.
@@ -230,6 +232,8 @@ def select(card, online=True, extracted=None):
         except IMAGE_ERRORS:
             if best is ref:
                 source += " · Suche unvollständig"
+    if card.get("flavor_name") and not extracted and source.startswith("Scryfall"):
+        best = alias_crop(best)
     return best, source
 
 

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from photocraft_catalog import face, locate, template_spec, type_label
+from photocraft_catalog import face, locate, standard_frame, template_spec, type_label
 from photocraft_assets import UPSCALE_MODES, art_window, artwork, reference, symbol
 from photocraft_fullart import reconstruct, typeset, footer
 from photocraft_quality import finish_art
@@ -127,6 +127,44 @@ def printed_punctuation(text, card):
         return text
     text = re.sub(r"(?<=\w)'(?=\w)", "’", text)
     return re.sub(r'"([^"\n]+)"', r"“\1”", text)
+
+
+def basic_watermark(cmd, body, rules, box):
+    """Keep the MDD mana symbol in the frame, behind the editable flavor text."""
+    bx, by, bw, bh = box
+    symbol = re.search(r"Add (\{[WUBRG]\})", rules)[1]
+    glyph = mana_symbol_map[symbol][-1]
+    hue = {"U": "#045790", "R": "#ad2606", "G": "#175922", "W": "#987331"}.get(symbol[1], "#101010")
+    cmd("layer.select", layer=body)
+    layer = cmd("type.create", x=bx, y=by, text=glyph, name="Mana Watermark", font="Proxyglyph",
+                fontStyle="Regular", size=61, color=hue)["layer"]
+    x0, y0, x1, y1 = cmd("type.info", layer=layer)["bounds"]
+    cmd("type.edit", layer=layer, move=[round(bx + (bw - x0 - x1) / 2),
+                                       round(by + (bh - y0 - y1) / 2)])
+    cmd("layer.setProps", layer=layer, opacity=0.20 if symbol == "{B}" else 0.30)
+    cmd("layer.moveTo", layer=layer, target=body, position="below")
+
+
+def modal_label(other, lang):
+    kind = type_label({**other, "lang": lang}).split(" — ")[0].split()[-1]
+    if "power" in other and "toughness" in other:
+        kind = f"{other['power']}/{other['toughness']} {kind}"
+    cost = other.get("mana_cost")
+    if not cost:
+        rules = other.get("printed_text") or other.get("oracle_text", "")
+        simple = re.search(r"^\{T\}: (?:Add |Erzeuge )\{[WUBRGC]\}\.$", rules, re.M)
+        cost = simple[0] if simple else "".join(re.findall(r"\{[WUBRGC]\}", rules)[:3])
+    return kind, cost
+
+
+def styled_body(rules, flavor):
+    text, runs = styled_rules(rules)
+    if flavor:
+        if text:
+            text += "\n"
+        runs.append(dict(start=len(text), end=len(text) + len(flavor), fontStyle="Italic", italic=True))
+        text += flavor
+    return text, runs
 
 
 def styled_rules(source):
@@ -336,6 +374,8 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
 
     classic = template == "normal-classic"
     ub = template.lower() == "universesbeyond"
+    modal = template.startswith("mdfc-")
+    match_print = ub or modal or template.lower() == "normal"
     shift = template.startswith(("tf-", "mdfc-"))
     roots = {i["name"] for i in layers}
     if pw:
@@ -374,7 +414,7 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
         if icon is None:
             icon = child(choices, "sunmoondfc")
         show.append(icon["id"])
-    if template.startswith("mdfc-"):
+    if modal:
         other = card["_other"]
         marker = child(labels, "MDFC Back" if card.get("_side") else "MDFC Front")["children"]
         for group, value in (
@@ -385,22 +425,26 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
             show.append(
                 child(opts, value if value in [i["name"] for i in opts] else "Colorless")["id"]
             )
-        other_kind = type_label({**other, "lang": card.get("lang")}).split(" — ")[0]
-        cmd("type.edit", layer=child(marker, "Left")["id"], text=other_kind.split()[-1])
-        opposite = other.get("mana_cost") or "".join(
-            re.findall(r"\{[WUBRGC]\}", other.get("oracle_text", ""))[:3]
-        )
+        other_kind, opposite = modal_label(other, card.get("lang"))
+        left_marker = child(marker, "Left")["id"]
+        left_info = cmd("type.edit", layer=left_marker, text=other_kind)
         value, styles = styled(opposite)
         right_marker = child(marker, "Right")["id"]
         cmd(
             "type.setStyle",
             layer=right_marker,
-            font="Proxyglyph",
+            font="Plantin MT Pro" if ":" in opposite else "Proxyglyph",
             fontStyle="Regular",
             weight=400,
             italic=False,
         )
-        cmd("type.edit", layer=right_marker, text=value, runs=styles)
+        right_info = cmd("type.edit", layer=right_marker, text=value, runs=styles)
+        x0, _, x1, _ = left_info["bounds"]
+        limit = right_info["bounds"][0] - 25
+        if value and x1 > limit and x1 > x0:
+            size = left_info["runs"][0]["style"]["size_pt"] * (limit - x0) / (x1 - x0)
+            if size > 0:
+                cmd("type.setStyle", layer=left_marker, size=size)
 
     def label(name, enabled=True):
         layer = child(labels, name)
@@ -426,7 +470,7 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
     mana = label("Mana Cost", bool(cost))
     rules = card.get("printed_text", card.get("oracle_text", ""))
     flavor = card.get("flavor_text", "")
-    if ub or template.lower() == "normal":
+    if match_print:
         rules = printed_punctuation(rules, card)
         if flavor:
             flavor = printed_punctuation(flavor, card)
@@ -501,7 +545,7 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
             if cmd("type.info", layer=layer)["bounds"][2] > right:
                 raise ValueError(f"Text läuft über – {text}")
 
-        if ub or template.lower() == "normal":
+        if match_print:
             from photocraft_wrap import fit_headline
 
             current = cmd("type.info", layer=layer)
@@ -525,28 +569,33 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
             raise ValueError("Stärke/Widerstand passt nicht in die Vorlage.")
 
     if rules or flavor:
-        text, runs = styled_rules(rules)
-        if flavor:
-            if text:
-                text += "\n"
-            runs.append(
-                dict(start=len(text), end=len(text) + len(flavor), fontStyle="Italic", italic=True)
-            )
-            text += flavor
         divider = next((item for item in labels if item["name"] == "Divider"), None)
         separate = bool(divider and not classic and wants_divider(card, rules, flavor))
         if divider:
             cmd("layer.setProps", layers=[divider["id"]], visible=separate)
         from photocraft_wrap import printing_plan, apply_plan
 
-        boundary = len(text) - len(flavor)
-        plan = printing_plan(card, text, runs) if ub or template.lower() == "normal" else None
-        if (
-            plan
-            and not plan.flavor_only
-            and apply_plan(cmd, body, plan, runs, (bx, by, bw, bh), pt)
-        ):
+        from photocraft_printing import printed_candidate
+
+        candidate = printed_punctuation(printed_candidate(card, rules), card) if match_print else rules
+        box = (bx, by, bw, bh)
+        # Try the edition-specific variant only with a full measured line match.
+        # Any fallback, including a partial flavor match, uses the input wording.
+        for wording in dict.fromkeys((candidate, rules)):
+            text, runs = styled_body(wording, flavor)
+            boundary = len(text) - len(flavor)
+            plan = printing_plan(card, text, runs, exact=wording != rules) if match_print else None
+            if not plan or plan.flavor_only or not apply_plan(cmd, body, plan, runs, box, pt):
+                continue
+            if wording != rules:
+                if not wording:
+                    separate = False
+                    if divider:
+                        cmd("layer.setProps", layers=[divider["id"]], visible=False)
+                    basic_watermark(cmd, body, rules, box)
+                progress("Wortlaut der Druckvorlage")
             progress(f"Zeilen nach Druckvorlage · {len(plan.rows)} Zeilen")
+            break
         else:
             partial = plan and plan.flavor_only
             if partial:
@@ -663,8 +712,9 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
         fit=False,
         smartObject=False,
     )
+    # Footer layers must sit above the frame even on backs without a set icon.
+    cmd("layer.select", layer=typ)
     if icon_file:
-        cmd("layer.select", layer=typ)
         with Image.open(icon_file) as im:
             zoom = min(sw / im.width, sh / im.height) * 0.96
         rpc(
@@ -745,12 +795,37 @@ def credits(rpc, card, dpi):
         )
 
 
-def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=True):
+def special_layout(card, art, dest, folder=None, standard=False):
+    """Share the exact same layout decision between print preview and export."""
+    from photocraft_special import rebuild
+
     ref = reference(card, dest)
+    try:
+        plan = reconstruct(card, ref, dest) if not art else None
+        if plan:
+            return None, (plan, None, None)
+        parts = rebuild(card, ref, dest, styled_rules)
+        if parts:
+            return None, parts
+        raise ValueError("Kein sicherer Neusatz für diese Ausgabe.")
+    except ValueError as exc:
+        if not standard_frame(card):
+            raise
+        if not standard:
+            raise ValueError("Kein sicherer Neusatz. „Standardrahmen als Ersatz“ aktivieren "
+                             "oder Ausgabe wechseln.") from exc
+        alternate = locate(card, folder, standard=True)
+        if not alternate:
+            raise ValueError("Passende Standardvorlage fehlt. Vorlagenordner prüfen.") from exc
+        return alternate, None
+
+
+def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=True, prepared=None):
     window = None
     extracted = None
     plan = None
     if card.get("_raster"):
+        ref = reference(card, dest)
         window = art_window(card, ref) if art else None
         if art and not window:
             raise ValueError(
@@ -758,17 +833,8 @@ def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=
             )
         progress("Originalausgabe mit gerasterter Schrift …")
     else:
-        if not art:
-            plan = reconstruct(card, ref, dest)
-        if not plan:
-            from photocraft_special import rebuild
-
-            parts = rebuild(card, ref, dest, styled_rules)
-            if not parts:
-                raise ValueError(
-                    "Kein sicherer Neusatz für diese Ausgabe. Bitte eine andere Edition wählen."
-                )
-            plan, extracted, window = parts
+        plan, extracted, window = prepared or special_layout(card, art, dest)[1]
+        if window:
             progress("Sonderrahmen · separates Motiv")
         ref = plan[0]
         if footer(card,plan):
@@ -830,6 +896,7 @@ def render(
     online=True,
     sharpen=True,
     color_transform=None,
+    standard_frames=False,
 ):
     if dpi not in range(300, 2401) or upscale not in UPSCALE_MODES:
         raise ValueError("Auflösung oder Upscaler ungültig.")
@@ -853,9 +920,16 @@ def render(
     with TemporaryDirectory(dir=output.parent) as temp:
         dest = Path(temp)
         icon_file = None
+        prepared = None
+        if not template and not card.get("_raster"):
+            template, prepared = special_layout(card, art, dest, folder, standard_frames)
+            if template:
+                progress("Sonderrahmen · Standardrahmen mit gewählter Illustration")
         if template:
             progress("Set-Symbol und Illustration …")
-            icon_file = symbol(card, dest)
+            if not (card.get("layout") == "modal_dfc" and card.get("_side")
+                    and card.get("set") in {"mh3", "spm"}):
+                icon_file = symbol(card, dest)
             art = artwork(card, art, dest, upscale, dpi, progress,online=online)
             frame = get_frame_details(card)
             keep = {frame[k] for k in ("twins", "background", "pinlines")}
@@ -882,7 +956,8 @@ def render(
                 if template.stem != "normal-classic":
                     credits(rpc, card, dpi)
             else:
-                name_mask = fallback(rpc, card, art, dest, dpi, upscale, progress,online=online,sharpen=sharpen)
+                name_mask = fallback(rpc, card, art, dest, dpi, upscale, progress,
+                                     online=online, sharpen=sharpen, prepared=prepared)
             width, height = dimensions(dpi, bleed)
             if not bleed:
                 fullw, fullh = dimensions(dpi, True)

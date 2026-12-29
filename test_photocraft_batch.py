@@ -14,6 +14,8 @@ from photocraft_engine import dimensions
 from photocraft_fullart import candidate, wrap
 from photocraft_sheets import (
     inner_ticks,
+    outer_ticks,
+    marks,
     white_marks,
     A4,
     MM,
@@ -23,6 +25,37 @@ from photocraft_sheets import (
     pixel_block,
     slot,
 )
+
+
+class TrimTests(unittest.TestCase):
+    def test_partial_sheets_get_marks_immediately_outside_the_occupied_rows(self):
+        for gap in (0, 0.1, 2, 4):
+            for count in range(1, 10):
+                with self.subTest(count=count, gap=gap):
+                    ticks = list(outer_ticks(count, gap))
+                    xs, ys = cuts(count, gap)
+                    self.assertEqual(len(ticks), 2 * (len(xs) + len(ys)))
+                    self.assertEqual(len(marks(count, gap)), 2 + len(ticks))
+                    for x, y, x1, y1 in ticks:
+                        if x == x1:
+                            self.assertIn(x, xs)
+                            self.assertAlmostEqual(y1 - y, 1.3)
+                            self.assertAlmostEqual(min(abs(y1 - ys[0]), abs(y - ys[-1])), 1.6)
+                        else:
+                            self.assertEqual(y, y1)
+                            self.assertIn(y, ys)
+                            self.assertAlmostEqual(x1 - x, 1.3)
+                            self.assertAlmostEqual(min(abs(x1 - xs[0]), abs(x - xs[-1])), 1.6)
+
+    def test_one_and_three_do_not_mark_empty_rows(self):
+        self.assertEqual(list(outer_ticks(0, 0)), [])
+        self.assertEqual(len(list(outer_ticks(1, 0))), 8)
+        self.assertEqual(len(list(outer_ticks(3, 0))), 12)
+        for n in (1, 3):
+            self.assertLess(max(y1 for _, _, _, y1 in outer_ticks(n, 0)), 108)
+        self.assertLess(max(x1 for _, _, x1, _ in outer_ticks(1, 0)), 77)
+        self.assertEqual(white_marks(1, 0), b"")
+        self.assertTrue(white_marks(3, 0))
 
 
 class FolderTests(unittest.TestCase):

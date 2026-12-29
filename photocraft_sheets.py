@@ -190,17 +190,21 @@ def cuts(count, gap):
     return sorted(xs), sorted(ys)
 
 
-def marks(count, gap):
-    # Shared edges get only one stroke. Keep the ticks outside the entire grid.
-    lines = ["q 0.52 G 0.075 w 0 J"]
+def outer_ticks(count, gap):
+    """Keep the trim marks next to the occupied rows and columns, even for one card."""
     xs, ys = cuts(count, gap)
-    left, top = slot(0, gap)
     for x in xs:
-        for y in (top - 2.9, 297 - top + 1.6):
-            lines.append(f"{x} {y:.2f} m {x} {y + 1.3:.2f} l S")
+        for y in (ys[0] - 2.9, ys[-1] + 1.6):
+            yield x, y, x, y + 1.3
     for y in ys:
-        for x in (left - 2.9, 210 - left + 1.6):
-            lines.append(f"{x:.2f} {y} m {x + 1.3:.2f} {y} l S")
+        for x in (xs[0] - 2.9, xs[-1] + 1.6):
+            yield x, y, x + 1.3, y
+
+
+def marks(count, gap):
+    lines = ["q 0.52 G 0.075 w 0 J"]
+    for x0, y0, x1, y1 in outer_ticks(count, gap):
+        lines.append(f"{x0:.2f} {y0:.2f} m {x1:.2f} {y1:.2f} l S")
     return lines + ["Q"]
 
 

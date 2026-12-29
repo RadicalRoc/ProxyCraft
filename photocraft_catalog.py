@@ -14,6 +14,8 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
+VERSION = "0.7.0"
+USER_AGENT = f"ProxyCraft/{VERSION} (github.com/RadicalRoc/Proxyshop)"
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ProxyshopPhotoCraft"
 CONFIG = HOME / "settings.json"
 if (HOME / "addons312").is_dir() and sys.version_info[:2] == (3, 12):
@@ -53,7 +55,7 @@ def fetch(url, kind="json", age=86400):
     req = Request(
         url,
         headers={
-            "User-Agent": "ProxyshopPhotoCraft/0.6.1 (github.com/RadicalRoc/Proxyshop)",
+            "User-Agent": USER_AGENT,
             "Accept": "application/json" if kind == "json" else "*/*",
         },
     )
@@ -87,13 +89,22 @@ def api(path):
 
 
 def printing(code, number, language="en"):
-    code, number, language = [s.strip().lower() for s in (code, number, language)]
+    code, number, language = code.strip().lower(), number.strip(), language.strip().lower()
     if not re.fullmatch(r"[a-z0-9]{2,8}", code) or not re.fullmatch(r"[\w★+-]{1,14}", number):
         raise ValueError("Set und Sammlernummer prüfen.")
     if language not in ("de", "en"):
         raise ValueError("Sprache muss de oder en sein.")
-    card = api(f"/cards/{code}/{quote(number)}/{language}")
-    if (card["set"], card["collector_number"].lower(), card["lang"]) != (code, number, language):
+    # Scryfall's collector route is case-sensitive for The List ("SET-123").
+    prefix, dash, remainder = number.partition("-")
+    if code == "plst" and dash:
+        number = prefix.upper() + dash + remainder
+    try:
+        card = api(f"/cards/{code}/{quote(number)}/{language}")
+    except ValueError as exc:
+        if number == number.lower() or getattr(exc.__cause__, "code", None) != 404:
+            raise
+        card = api(f"/cards/{code}/{quote(number.lower())}/{language}")
+    if (card["set"], card["collector_number"].lower(), card["lang"]) != (code, number.lower(), language):
         raise ValueError("Die angeforderte Ausgabe ist nicht verfügbar.")
     return card
 
@@ -502,9 +513,24 @@ def template_spec(c):
     return "normal"
 
 
-def locate(card, folder=None):
-    spec = template_spec(card)
-    if spec == "reference":
+def standard_frame(card):
+    """Only conventional rules boxes can be set on an alternate PSD."""
+    if card.get("textless") or card.get("_raster") or not (card.get("image_uris") or {}).get("art_crop"):
+        return None
+    kind = card.get("type_line") or ""
+    if not kind or any(t in kind for t in ("Planeswalker", "Battle", "Saga", "Class —")):
+        return None
+    if card.get("layout") == "normal" and not card.get("card_faces"):
+        return "normal"
+    if card.get("layout") in ("transform", "modal_dfc") and card.get("_other"):
+        prefix = "mdfc-" if card["layout"] == "modal_dfc" else "tf-"
+        return prefix + ("back" if card.get("_side") else "front")
+    return None
+
+
+def locate(card, folder=None, *, standard=False):
+    spec = standard_frame(card) if standard else template_spec(card)
+    if not spec or spec == "reference":
         return None
     roots = [Path(folder)] if folder else []
     roots.extend(Path(p) for p in SETTINGS.get("templates", []))

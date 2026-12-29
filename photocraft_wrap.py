@@ -23,11 +23,14 @@ class Plan:
     flavor_only: bool = False
 
 
-def ink_rows(pic, creature, cutoff=122):
+def ink_rows(pic, creature, cutoff=122, *, modal=False, punctuation=False):
     # The reference coordinate system is a 744 x 1040 trimmed Scryfall scan.
     if pic.width < 600 or abs(pic.width / pic.height - 744 / 1040) > 0.008:
         return ()
-    area = np.asarray(pic.convert("L").resize((744, 1040)))[657:949, 58:687] < cutoff
+    gray = np.asarray(pic.convert("L").resize((744, 1040)))
+    # Modal cards reserve the bottom line for the other face. Its dark
+    # arrow and the thicker frame must not count as text or descenders.
+    area = (gray[657:922, 62:681] if modal else gray[657:949, 58:687]) < cutoff
     if creature:
         area[260:, 510:] = False
     area[278:, 245:386] = False  # security stamp
@@ -37,7 +40,21 @@ def ink_rows(pic, creature, cutoff=122):
     for ys in np.split(on, np.flatnonzero(np.diff(on) > 2) + 1):
         if len(ys) < 6:
             continue
-        xs = np.flatnonzero(area[ys[0] : ys[-1] + 1].sum(axis=0) >= 2)
+        # A closing quotation mark can be higher than every lower-case letter
+        # on a short line. A complete em dash can be just one pixel high.
+        columns = area[ys[0] : ys[-1] + 1].sum(axis=0)
+        xs = np.flatnonzero(columns >= 2)
+        if punctuation and len(xs):
+            # Only extend near the word edge. Descenders of the previous
+            # paragraph can otherwise double the width of a short attribution.
+            stop = xs[-1] + 55
+            if ys[-1] - ys[0] < 20:
+                above = area[max(0, ys[0] - 8) : ys[-1] + 1, :stop]
+                xs = np.flatnonzero(above.sum(axis=0) >= 2)
+            ink = np.flatnonzero(columns[:stop])
+            for stroke in np.split(ink, np.flatnonzero(np.diff(ink) > 1) + 1):
+                if len(stroke) >= 22:
+                    xs = np.union1d(xs, stroke)
         if not len(xs) or len(ys) > 36 or xs[0] > 56:
             return ()
         # Ignore descenders and the faint edge of a mana disc.
@@ -113,7 +130,7 @@ def match_lines(text, runs, rows):
     return Plan("".join(result), rows, size)
 
 
-def printing_plan(card, text, runs):
+def printing_plan(card, text, runs, *, exact=False):
     urls = card.get("image_uris", {})
     url = urls.get("png") or urls.get("large")
     if not url or card.get("_custom_text") or card.get("frame") != "2015":
@@ -122,14 +139,17 @@ def printing_plan(card, text, runs):
         data = fetch(url, "png", 30 * 86400)
         with Image.open(io.BytesIO(data)) as pic:
             samples = []
-            for cutoff in (122, 84):
-                rows = ink_rows(pic, "power" in card, cutoff)
+            for cutoff, punctuation in ((122, False), (84, False), (122, True), (84, True)):
+                rows = ink_rows(pic, "power" in card, cutoff,
+                                modal=card.get("layout") == "modal_dfc", punctuation=punctuation)
                 if not rows or sum(row.width > 617 for row in rows) > len(rows) / 2:
                     continue
-                plan = recover(text, runs, rows, card)
+                plan = match_lines(text, runs, rows) if exact else recover(text, runs, rows, card)
                 if plan:
                     return plan
                 samples.append(rows)
+            if exact:
+                return None
             for rows in samples:
                 plan = flavor_plan(card, text, rows)
                 if plan:
@@ -208,7 +228,7 @@ def headline_fit(reference, info, kind, cmd, layer):
     w = (right - left) / 4
     h = (bottom - top) / 4
     if not (
-        55 <= start <= 70
+        (55 <= start <= 70 or (kind == "name" and 113 <= start <= 129))
         and 36 <= w <= 630
         and 14 <= h <= 48
         and abs(baseline - (92 if kind == "name" else 626)) <= 9
@@ -261,7 +281,8 @@ def fit_headline(cmd, layer, info, card, kind, limit):
         with Image.open(io.BytesIO(fetch(url, "png", 30 * 86400))) as pic:
             if pic.width < 600 or abs(pic.width / pic.height - 744 / 1040) > 0.008:
                 return False
-            ref = 255 - np.asarray(pic.convert("L").resize((744, 1040)))
+            gray = np.asarray(pic.convert("L").resize((744, 1040)))
+            ref = gray if card.get("layout") == "modal_dfc" and card.get("_side") else 255 - gray
         fit = headline_fit(ref, info, kind, cmd, layer)
     except (OSError, ValueError):
         return False

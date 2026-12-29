@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
-from photocraft_catalog import api, face
+from photocraft_catalog import USER_AGENT, api, face
 
 PICS = "https://www.mtgpics.com/"
 ART = "https://www.artofmtg.com/"
@@ -48,7 +48,7 @@ def download(url, limit):
         time.sleep(max(0, pause))
         _next[u.netloc] = time.monotonic() + 1
         request = Request(url, headers={
-            "User-Agent": "ProxyshopPhotoCraft/0.6.1 (github.com/RadicalRoc/Proxyshop)"
+            "User-Agent": USER_AGENT
         })
         try:
             with build_opener(NoRedirect()).open(request, timeout=7) as reply:

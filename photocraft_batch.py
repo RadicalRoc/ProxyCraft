@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -11,8 +12,8 @@ from zipfile import is_zipfile
 
 from PIL import Image, ImageOps
 
-from photocraft_catalog import face, printing, resolve, token_filename, match_token, search
-from photocraft_engine import render, session
+from photocraft_catalog import face, locate, printing, resolve, token_filename, match_token, search
+from photocraft_engine import render, session, special_layout, validate
 from photocraft_sheets import SheetWriter, geometry, SLOTS, DUPLEX_GAP, reverse_slot
 
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"}
@@ -40,6 +41,7 @@ class Options:
     sharpen: bool = True
     profile: Path | None = None
     color_transform: object = None
+    standard_frames: bool = False
 
 
 @dataclass
@@ -175,7 +177,9 @@ def restore_choices(logfile, paths, cancel, opt=None):
     """Match only this folder's files. Never open a source path supplied by a log."""
     from photocraft_catalog import HOME
 
-    indexes = {p: i for i, p in enumerate(paths)}
+    indexes = defaultdict(deque)
+    for index, path in enumerate(paths):
+        indexes[path].append(index)
     wanted = {}
     recheck = False
     direct = set()
@@ -186,13 +190,14 @@ def restore_choices(logfile, paths, cancel, opt=None):
             continue
         row = dict(s.split(" = ", 1) for s in line.split("   |   ") if " = " in s)
         p = Path(row["Datei"])
-        if p not in indexes or p.suffix.lower() not in FORMATS:
+        if not indexes.get(p) or p.suffix.lower() not in FORMATS:
             continue
+        index = indexes[p].popleft()
         parts = row.get("Ausgabe", "").split(" ", 3)
         if len(parts) == 4 and "Platz" in row:
-            wanted[p] = (tuple(parts[:3]), parts[3])
+            wanted[index] = (tuple(parts[:3]), parts[3])
             if row.get("Direkt") == "ja" and not (opt and opt.mode == "force"):
-                direct.add(p)
+                direct.add(index)
         elif "Prüfen" in row or row.get("Verfahren") in ("Fertige Karte", "Original beibehalten"):
             if opt and opt.mode == "force":
                 recheck = True
@@ -203,7 +208,7 @@ def restore_choices(logfile, paths, cancel, opt=None):
                     if opt and opt.duplex and opt.mode != "ready"
                     else Options(mode="ready")
                 )
-                restored[indexes[p]] = plan(p, options)
+                restored[index] = plan(p, options)
             except (OSError, ValueError):
                 failed.append(p.name)
     if not wanted and not restored and not recheck:
@@ -226,7 +231,8 @@ def restore_choices(logfile, paths, cancel, opt=None):
                         cached[key] = card
         except (ValueError, OSError, AttributeError, KeyError, TypeError):
             continue
-    for p, (key, name) in wanted.items():
+    for index, (key, name) in wanted.items():
+        p = paths[index]
         if cancel.is_set():
             raise Stopped()
         try:
@@ -241,8 +247,8 @@ def restore_choices(logfile, paths, cancel, opt=None):
             )
             if name not in (card["name"], face(card, side)["name"]):
                 raise ValueError("Abweichende Ausgabe")
-            restored[indexes[p]] = Entry(
-                p, card, side, None, "Auswahl aus Protokoll", direct=p in direct
+            restored[index] = Entry(
+                p, card, side, None, "Auswahl aus Protokoll", direct=index in direct
             )
         except Exception:
             failed.append(p.name)
@@ -435,12 +441,20 @@ def plan(p, opt):
     art = None
     side = 0
     if ext == ".json":
-        if opt.mode == "ready":
-            raise ValueError("JSON benötigt Automatik oder Neurendern.")
         card = json.loads(p.read_text("utf-8-sig"))
+        if isinstance(card, dict) and "_proxycraft_source" in card:
+            reason = str(card.pop("_proxycraft_source"))
+            side = int(card.pop("_proxycraft_side", 0))
+            if reason.startswith("Ausgabe wählen"):
+                return Entry(p, reason=reason)
+            if side not in (0, 1) or (side and len(card.get("card_faces", [])) != 2):
+                raise ValueError("Ungültige Kartenseite in der Druckliste.")
+        elif opt.mode == "ready":
+            raise ValueError("JSON benötigt Automatik oder Neurendern.")
+        else:
+            reason = "Kartendaten"
         if not isinstance(card, dict) or not card.get("name") or not card.get("type_line"):
             raise ValueError("Keine einzelne Karte im Scryfall-Format.")
-        reason = "Kartendaten"
     else:
         ready = True
         if not document:
@@ -586,6 +600,7 @@ def prepare(entry, index, out, opt, progress, record, check, parts):
         online=opt.online,
         sharpen=opt.sharpen,
         color_transform=opt.color_transform,
+        standard_frames=opt.standard_frames,
     )[0]
 
 
@@ -602,6 +617,19 @@ def add_face(writer, entry, index, out, opt, progress, record, check):
             record["Sonderrahmen"]=message
         elif message.startswith("Hybrid-PDF"):
             record["Schrift"]=message
+        elif message.startswith(("Zeilen nach Druckvorlage", "Flavortext nach Druckvorlage",
+                                 "Automatischer Zeilenumbruch")):
+            record["Umbruch"] = message
+        elif message.startswith("Schrift nach Druckvorlage · "):
+            record["Schriftmaße"] = ", ".join(
+                filter(None, [record.get("Schriftmaße"), message.split(" · ")[-1]])
+            )
+        elif message == "Wortlaut der Druckvorlage":
+            record["Wortlaut"] = "Druckvorlage"
+        elif message.startswith("Im PDF gerastert"):
+            record["Rasterebenen"] = message
+        elif "Textebenen" in message or "gerastert" in message:
+            record.setdefault("Schrift", message)
         progress(message)
     source = prepare(entry, index, out, opt, track, record, check, parts)
     if source != entry.path:
@@ -646,7 +674,8 @@ def add_pair(fronts, backs, entry, index, out, opt, progress, record, check):
                 spool, _ = writer.items.pop()
                 writer.overlays.pop(spool, None)
         raise
-    for key in ("Bildquelle","Skalierung","Feinschärfung","Sonderrahmen","Schrift"):
+    for key in ("Bildquelle", "Skalierung", "Feinschärfung", "Sonderrahmen", "Schrift",
+                "Umbruch", "Schriftmaße", "Rasterebenen", "Wortlaut"):
         if key in back_record:
             record[key+" Rückseite"]=back_record[key]
     record["Rückseite"] = back_record.get("Ausgabe", faces[1]["name"])
@@ -696,7 +725,49 @@ def force_entries(paths, opt, notify, check):
     return entries
 
 
-def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
+class FrameReview(ValueError):
+    def __init__(self, entries, issues, can_replace):
+        self.entries = entries
+        self.issues = issues
+        self.can_replace = can_replace
+        super().__init__(f"Rahmen prüfen · {len(issues)}")
+
+
+def check_frames(entries, opt, notify, check):
+    """Detect incompatible frames before an expensive desktop render starts."""
+    alternate, blocked = {}, {}
+    checked = {}
+    for i, entry in enumerate(entries):
+        sides = (0, 1) if opt.duplex and modal(entry) else (entry.side,)
+        for side in sides:
+            check()
+            part = paired_face(entry, side)
+            card = face(dict(part.card, _raster=False), side)
+            label = card.get("name", entry.path.stem)
+            try:
+                validate(card)
+                if locate(card, opt.templates):
+                    continue
+                # The same immutable snapshot often occurs dozens of times
+                # for basic lands. Never reuse a result across card faces.
+                key = (id(part.card), side, part.art)
+                if key not in checked:
+                    notify(i, "Sonderrahmen prüfen …")
+                    with TemporaryDirectory() as temp:
+                        replacement, _ = special_layout(
+                            card, part.art, Path(temp), opt.templates, standard=True
+                        )
+                    checked[key] = bool(replacement)
+                if checked[key] and not opt.standard_frames:
+                    alternate[i] = label
+            except (ValueError, KeyError, OSError, IndexError) as exc:
+                blocked[i] = f"{label} · {exc}"
+    check()
+    if blocked or alternate:
+        raise FrameReview(entries, blocked or alternate, not blocked)
+
+
+def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *, preflight=False):
     """notify(index, message) is called from the worker. Index -1 means the PDF phase."""
     if opt.mode not in {"auto", "ready", "render", "force"} or not paths:
         raise ValueError("Modus und Eingabeordner prüfen.")
@@ -708,6 +779,8 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
 
     if opt.mode == "force":
         paths = force_entries(paths, opt, notify, check)
+        if preflight:
+            check_frames(paths, opt, notify, check)
     if opt.profile:
         if opt.mode!="force":
             raise ValueError("ICC-Ausgabe benötigt den vollständigen Neusatz aller Karten.")
@@ -720,6 +793,7 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
         print(
             f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern"
             + (" · Immer alle neu rendern" if opt.mode == "force" else "")
+            + (" · Standardrahmen als Ersatz erlaubt" if opt.standard_frames else "")
             + (f" · Drucker-ICC {opt.profile.name}" if opt.profile else "")
             + (" · Zusätzliche Bildquellen an" if opt.online else " · Zusätzliche Bildquellen aus")
             + (" · Feinschärfung an" if opt.sharpen else " · Feinschärfung aus"),
@@ -741,22 +815,6 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
 
                     def progress(message):
                         check()
-                        if message.startswith(
-                            (
-                                "Zeilen nach Druckvorlage",
-                                "Flavortext nach Druckvorlage",
-                                "Automatischer Zeilenumbruch",
-                            )
-                        ):
-                            record["Umbruch"] = message
-                        if message.startswith("Schrift nach Druckvorlage · "):
-                            record["Schriftmaße"] = ", ".join(
-                                filter(None, [record.get("Schriftmaße"), message.split(" · ")[-1]])
-                            )
-                        if message.startswith("Im PDF gerastert"):
-                            record["Rasterebenen"] = message
-                        elif "Textebenen" in message or "gerastert" in message:
-                            record.setdefault("Schrift",message)
                         notify(i, message)
 
                     progress("Prüfen …")

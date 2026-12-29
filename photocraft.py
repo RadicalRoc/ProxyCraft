@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.6.1. German desktop and command line."""
+"""Proxyshop for PhotoCraft. German desktop and command line."""
 
 import argparse
 import io
@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from photocraft_catalog import face, fetch, label, locate, resolve
+from photocraft_catalog import VERSION, face, fetch, label, locate, resolve
 from photocraft_catalog import printing as lookup
 from photocraft_assets import UPSCALE_MODES
 from photocraft_engine import CLI, ROOT, render, validate, dimensions
@@ -54,7 +54,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("ProxyCraft  /  Einzelkarte  0.6.1")
+        root.title(f"ProxyCraft  /  Einzelkarte  {VERSION}")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -132,9 +132,9 @@ class Studio:
 
         head = row()
         caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.6.1", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, f"   /   PhotoCraft   {VERSION}", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
-        button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
+        button(head, "Druckbögen", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
         r = row()
         self.name = field(r, 18)
@@ -270,7 +270,6 @@ class Studio:
             w.dpi.set(self.dpi.get())
             w.win.deiconify()
             w.win.grab_set()
-            w.startup = False
             if changed:
                 w.refresh(keep=True)
         else:
@@ -283,6 +282,13 @@ class Studio:
     def close(self):
         if self.pending:
             self.root.bell()
+            return
+        # An editor opened from the sheets is a secondary view. Closing the
+        # editor must not discard the user's current print queue.
+        workspace = getattr(self, "workspace", None)
+        if (workspace and workspace.startup and workspace.win.winfo_exists()
+                and workspace.win.state() == "withdrawn"):
+            self.batch()
             return
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.root.destroy()
@@ -653,7 +659,8 @@ class Studio:
             self.show(im)
 
 
-def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400,online=True,sharpen=True):
+def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400,
+        online=True, sharpen=True, deck=None):
     root = tk.Tk()
     from photocraft_batch_ui import BatchWindow
 
@@ -666,11 +673,15 @@ def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400
         app.workspace = BatchWindow(
             app, startup=True, source=source, selection=selection, render_all=render_all
         )
+        if deck:
+            root.after_idle(lambda: app.workspace.deck(deck))
     root.mainloop()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"ProxyCraft {VERSION}")
+    parser.add_argument("--deck", help="Moxfield- oder Archidekt-Link oder Pfad zu einer Textdatei")
     parser.add_argument("--template", type=Path)
     parser.add_argument("--folder", type=Path, default=ROOT / "out")
     parser.add_argument("--source", type=Path, help="Kartenordner im A4-Fenster")
@@ -693,9 +704,21 @@ def main():
     parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
+    if args.deck:
+        from photocraft_decks import read_file, deck_endpoint
+
+        if any((args.template, args.selection, args.card, args.name, args.art, args.out)):
+            parser.error("--deck öffnet die Druckbögen und benötigt eine eigene Auswahl.")
+        try:
+            if "://" in args.deck or re.match(r"^(?:www\.)?(?:moxfield|archidekt)\.com/", args.deck, re.I):
+                deck_endpoint(args.deck)
+            else:
+                args.deck = read_file(args.deck)
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     if not any((args.card, args.name, args.art, args.out)):
         gui(args.template, args.folder, args.source, args.selection, args.render_all, args.dpi,
-            not args.no_art_search, not args.no_sharpen)
+            not args.no_art_search, not args.no_sharpen, deck=args.deck)
         return
     if not args.out:
         parser.error("--out fehlt")

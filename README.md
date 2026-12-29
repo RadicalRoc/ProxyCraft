@@ -1,4 +1,43 @@
-# Proxyshop für PhotoCraft 0.6.1
+# ProxyCraft 0.7.0 · Proxyshop für PhotoCraft
+
+## Druckbögen als Startfenster
+
+**Druckbögen** ist der Hauptarbeitsbereich. Eine Druckliste kann aus Decklisten, einzelnen Karten und lokalen Dateien bestehen. Der Bogen startet leer, damit keine früheren Exporte versehentlich mitgedruckt werden. Über **Ordner …** oder beim Start mit `--source` lässt sich ein Kartenordner laden. **Leeren** entfernt nur die Einträge aus der Liste. Die Quelldateien bleiben erhalten.
+
+1. Über **Deckliste …** (`Strg+O`) einen öffentlich abrufbaren [Archidekt](https://archidekt.com/)- oder [Moxfield](https://moxfield.com/)-Link einfügen, Text einfügen oder **Textdatei öffnen …** wählen. Bei privaten Decks oder gesperrtem Zugriff den Text aus dem Deckeditor exportieren, möglichst mit Setcode und Sammlernummer. Die App benötigt keine Anmeldedaten.
+2. **Karten suchen** liest Hauptdeck und Commander ein. Sideboard und Spielsteine sind optional. Mit **Keine** und anschließendem Klick auf einzelne Zeilen lassen sich nur bestimmte Karten übernehmen. Die Anzahl je Zeile bleibt erhalten. Bei einer bestehenden Liste ist **Anhängen** vorausgewählt. Zum Ersetzen das Häkchen entfernen.
+3. Mit **+ Karte** (`Strg+N`) oder einem Klick auf den nächsten freien Platz eine Karte suchen, Sprache und Anzahl einstellen und das gewünschte Motiv anklicken. Hier lässt sich auch eine einzelne Zeile wie `2 Sol Ring (CMM) 410` einfügen. **+ Dateien** ergänzt lokale Karten. **+1 Kopie** (`Strg+D`) und **Entfernen** (`Entf`) wirken auf die markierten Listenzeilen. Ein Klick auf eine Karte im Bogen öffnet die Galerie für genau diesen Platz.
+4. Bei **offen** die noch fehlenden Ausgaben prüfen. **Druck-PDF erstellen** setzt die Karten mit der gewählten Auflösung neu. Auch ein Bogen mit nur einer oder drei Karten erhält Schnittmarken an den belegten Reihen und Spalten. Leere Plätze bleiben frei. Im Druckdialog **A4** und **100 % / tatsächliche Größe** wählen.
+5. **Liste sichern …** (`Strg+S`) speichert die Reihenfolge mit Set, Sammlernummer und Sprache für den nächsten Import. Das Textformat unterstützt aufgelöste englische und deutsche Ausgaben. Es speichert keine eigenen Dateien, geänderten Texte oder separat gewählten Rückseiten. Die App weist auf solche Plätze hin.
+
+### Ausgaben und Motive
+
+Bei Decklinks liest die App die Druck-ID oder die Kombination aus Set und Sammlernummer. Sie prüft die Angaben gegen die Kartendaten und behält die gewählte Illustration bei. Bei Widersprüchen bleibt der Platz zur Prüfung offen. Bei reinen Kartennamen ist die Ausgabe ein Vorschlag. Die Galerie erlaubt jederzeit eine andere Wahl. Eine persönliche Bilddatei im lokalen Artwork-Ordner hat weiterhin Vorrang.
+
+Für Karten mit Sonderrahmen bietet der Import bei geeigneten Motiven eine zusätzliche Option. **Standardrahmen als Ersatz** ist anfangs ausgeschaltet. Beim vollständigen Neusatz prüft die App die Vorlagen vor dem Rendern. Lässt sich ein Rahmen nicht sicher nachbilden, kannst du den Standardrahmen für passende Karten aktivieren oder eine andere Ausgabe wählen. Die Illustration bleibt an die gewählte Ausgabe gebunden. Der Bildausschnitt und der Rahmen können abweichen. **Bildqualität** zeigt die vorgesehene Vorlage.
+
+### Textlisten
+
+Pro Zeile eine Karte angeben. Ohne Zahl gilt eine Kopie. Die Sprache **en** oder **de** im Dialog gilt für Textzeilen ohne Sprachangabe. Beispiele für die Eingabe
+
+```text
+Deck
+2 Sol Ring (CMM) 410
+1x Lightning Bolt
+1 [MH3:244] Fell the Profane
+1 Arcane Signet (FRC) 20 [en]
+
+Sideboard
+1 Island
+```
+
+Die App liest UTF-8, UTF-16 mit Byte Order Mark und Windows-1252. Pro Import sind bis zu 1.000 Karten möglich. Öffentliche Links werden direkt beim jeweiligen Deckdienst abgerufen. Die Auflösung der Druckversionen kann einzelne Namen oder Kennungen an Scryfall senden. Ausgewählte Kartendaten liegen lokal unter `%LOCALAPPDATA%\ProxyshopPhotoCraft\Drucklisten`. Die App speichert dort weder den Decklink noch Kontodaten.
+
+## Schrift und Wendekarten in 0.7.0
+
+Das Programm prüft Namen, Typzeile, Regel- und Flavortext auf beiden Seiten einer modalen Wendekarte getrennt. Es misst auch helle Überschriften auf dunklem Grund. Hinweise zur Gegenseite zählen nicht als Zeilen im Regeltext. Im Protokoll stehen die Werte für Vorder- und Rückseite getrennt.
+
+Bei englischen Originalausgaben kann die App die frühere Formulierung der Druckvorlage verwenden. Das betrifft zum Beispiel die Rückseite **Fell Mire** aus MH3. Für weitere Ausgaben kann unter `mtgjson` ein lokaler Ordner mit [MTGJSON-Setdateien](https://mtgjson.com/) wie `MH3.json` angegeben werden. Die App prüft Druck-ID, Seite, Sammlernummer und inhaltliche Übereinstimmung. Sie übernimmt eine alternative Formulierung erst nach Abgleich der Zeilen mit dem Referenzbild und der Textbox. Eigene Textänderungen bleiben erhalten.
 
 ## Bildsuche und Druckqualität
 
@@ -55,7 +94,7 @@ Der Regelsatz berücksichtigt kursive Fähigkeitswörter und Erinnerungstext auc
 
 ## ProxyCraft 0.5.0 · Druckbögen und Wendekarten
 
-Die Desktop-App öffnet die A4-Ansicht. Links stehen Ordner, Suche und Editionen. In der Mitte zeigt jeder Bogen die Motive vor dem Rendern. Rechts stehen Drucklayout, Auflösung und Upscayl. **Einzelkarte** öffnet den Editor. Über **Ordner & A4** geht es zurück. Die Kommandozeilenoptionen `--source` und `--selection` öffnen einen Kartenordner und ein dazugehöriges Protokoll.
+Die Desktop-App öffnet die A4-Ansicht. Links stehen Druckliste, Suche und Editionen. In der Mitte zeigt jeder Bogen die Motive vor dem Rendern. Rechts stehen Drucklayout, Auflösung und Upscayl. **Einzelkarten-Editor** öffnet den Editor. Über **Druckbögen** oder durch Schließen des Editors geht es zur bestehenden Auswahl zurück. Die Kommandozeilenoptionen `--source` und `--selection` öffnen einen Kartenordner und ein dazugehöriges Protokoll.
 
 **MDFC separat & beidseitig** sammelt modale doppelseitige Karten mit dem Layout `modal_dfc` in einer eigenen PDF. Je neun Karten entstehen zwei Seiten, zuerst die Vorderseiten und danach die passenden Rückseiten derselben Edition. Der Schalter **Zu den MDFCs** springt zur Vorschau. Die Positionen werden je Reihe von links nach rechts getauscht. Schrift und Motive bleiben aufrecht. Bei einem Fehler an einer Seite bleibt das ganze Paar aus der PDF und steht im Protokoll zur Prüfung.
 
@@ -65,13 +104,13 @@ Die Desktop-App öffnet die A4-Ansicht. Links stehen Ordner, Suche und Editionen
 
 ## Zeilenumbrüche der gewählten Ausgabe
 
-Bei modernen Standard- und Universes-Beyond-Vorlagen misst die App die Textzeilen im Referenzbild der gewählten Edition. Sie prüft mögliche Wortumbrüche mit den Breiten der verwendeten Schriften und gleicht die Zeilen in PhotoCraft ab. Manasymbole und feste Absätze bleiben erhalten. Wenn der Regeltext von der gedruckten Fassung abweicht, kann der Flavortext separat übernommen werden. Der Wortlaut bleibt dabei unverändert.
+Bei modernen Standard-, Universes-Beyond- und MDFC-Vorlagen misst die App die Textzeilen im Referenzbild der gewählten Edition. Sie prüft mögliche Wortumbrüche mit den Breiten der verwendeten Schriften und gleicht die Zeilen in PhotoCraft ab. Manasymbole und feste Absätze bleiben erhalten. Wenn die Druckfassung des Regeltexts nicht sicher zugeordnet werden kann, lässt sich der Flavortext separat abgleichen.
 
 Für neue Umbrüche im Ordner **Karten neu rendern** wählen. Bestehende Bilder, PDFs und direkt übernommene Projekte behalten ihren Satz. Bei fehlender Referenz, unsicherer Zuordnung oder im Editor geändertem Text verwendet die App den automatischen Umbruch. Im Protokoll steht unter **Umbruch**, welche Methode verwendet wurde. Sonderlayouts mit eigener Texterkennung bleiben davon unabhängig.
 
 ## Hybrid-PDF und Trennlinien
 
-Beim Einzelexport entstehen PNG, eine Karten-PDF mit 63 × 88 mm Endformat und auf Wunsch ein .pcraft-Projekt. **PDF öffnen** zeigt die letzte Einzelkarte. Mit `--png-only` erzeugt die Kommandozeile nur ein PNG. Bei **Ordner & A4** landet der Text direkt im Druckbogen. Für einen Ordner mit flachen Kartenbildern **Karten neu rendern** wählen und die Editionen in der Vorschau prüfen. Bei vorhandenen PhotoCraft-Projekten kann die Automatik die Textebenen direkt übernehmen.
+Beim Einzelexport entstehen PNG, eine Karten-PDF mit 63 × 88 mm Endformat und auf Wunsch ein .pcraft-Projekt. **PDF öffnen** zeigt die letzte Einzelkarte. Mit `--png-only` erzeugt die Kommandozeile nur ein PNG. Bei **Druckbögen** landet der Text direkt im Druckbogen. Für einen Ordner mit flachen Kartenbildern **Karten neu rendern** wählen und die Editionen in der Vorschau prüfen. Bei vorhandenen PhotoCraft-Projekten kann die Automatik die Textebenen direkt übernehmen.
 
 Proxyshop liest Zeilen, Schriftstile und Zeichenpositionen aus PhotoCraft. Es exportiert den Hintergrund ohne die übernommenen Ebenen und setzt den sichtbaren Text mit eingebetteten Schriftuntergruppen ins PDF. Manakosten mit Schlagschatten, eingebettete Manasymbole und Set-Symbole bleiben in der gerenderten Bildebene. Für Zeichen in gemischten Textzeilen verwendet die App die unveränderten Positionen aus PhotoCraft. Die Set-Symbole von MSH und MSC erhalten bei einfarbiger SVG-Quelle dunkle Buchstaben auf dem Grund der jeweiligen Seltenheit. Bei modernen Vorlagen mit Divider-Ebene erscheint die Trennlinie nur zwischen Regel- und Flavortext.
 
@@ -89,6 +128,7 @@ Zum Ändern der Schrift im PDF ist ein PDF-Editor mit den passenden lokal instal
 ```json
 {
   "templates": ["D:/Proxyshop/templates"],
+  "mtgjson": "D:/MTGJSON/AllSetFiles",
   "symbols": "D:/Proxyshop/src/img/symbols/set",
   "upscayl": "D:/Upscayl/resources"
 }
@@ -96,14 +136,14 @@ Zum Ändern der Schrift im PDF ist ein PDF-Editor mit den passenden lokal instal
 
 ## Ordner & A4
 
-1. Über **Ordner wählen** den Eingabeordner öffnen. Sprache und Einzelkartenbeschnitt sind über **Einzelkarte** erreichbar. Die Liste wird nach Dateinamen mit natürlicher Zahlenfolge sortiert. **Unterordner** schließt weitere Verzeichnisse ein. Auftragsordner werden übersprungen.
+1. Über **Ordner …** den Eingabeordner öffnen. Sprache und Einzelkartenbeschnitt sind über **Einzelkarten-Editor** erreichbar. Die Liste wird nach Dateinamen mit natürlicher Zahlenfolge sortiert. **Unterordner** schließt weitere Verzeichnisse ein. Auftragsordner werden übersprungen.
 2. **Automatik** platziert fertige Kartenbilder direkt. Für andere Motive ermittelt sie eine Ausgabe. **Fertige Karten platzieren** überspringt reine Motive. **Karten neu rendern** baut auch bestehende Kartenbilder mit den Daten ihrer Edition neu auf. Eigene Bildbearbeitungen sind dabei nicht Teil des Neuaufbaus. Für dieselbe Edition sind der Proxyshop-Dateiname oder `Name [SET] {Nummer}.jpg` am zuverlässigsten.
 3. Mit den Pfeilen durch die A4-Bögen blättern. Eine Karte anklicken oder die Listenzeile doppelt anklicken. Kartennamen bei Bedarf ergänzen. Ein Klick in der Bildergalerie wählt die gezeigte Originalausgabe für genau diesen Platz und veranlasst einen neuen Export. Außerhalb des Modus **Immer alle neu rendern** verwendet **Direkt** eine fertige Eingabekarte unverändert, **Zurücksetzen** stellt die Ordnerautomatik wieder her. Die Galerie zeigt Referenzen vor dem Rendern. Orange markierte Dateien prüfen, grün markierte haben eine eigene Auswahl.
 4. **Abstand** von 0 bis 4 mm einstellen. Bei 0 mm haben benachbarte Karten eine gemeinsame Schnittlinie. Das 3 × 3-Raster mit 63 × 88 mm Endformat bleibt mittig. **Vinyl** reduziert kräftiges Cyan und Blau nur für Bilder im Druck-PDF. Einzelkarten-PDFs behalten ihre Farben und Vektoren. Die Vorschau zeigt die Eingabemotive ohne diese Korrektur.
 5. Mit **Druck-PDF erstellen** starten. Pro Auftrag entsteht ein eigener Unterordner mit einer mehrseitigen PDF oder mit **PDF je Bogen** einzelnen PDFs. Neue PNGs und optional bearbeitbare Projekte liegen unter `Karten`. Fertige Eingaben bleiben an ihrem Speicherort. `Protokoll.txt` nennt die Eingaben, Platzierung und Fehler. Bei unsicherer Erkennung im Modus **Karten neu rendern** wird ein fertiges Kartenbild im Originalformat übernommen und als **Original** protokolliert. Uneindeutige reine Motive oder defekte Dateien werden übersprungen. Die nachfolgenden Plätze rücken dann auf. **Stopp** hält nach dem laufenden Arbeitsschritt an und lässt fertige Ergebnisse bestehen.
 6. Über **PDF öffnen** das Ergebnis prüfen und bei **100 % / tatsächliche Größe** auf A4 drucken. Keine Seitenanpassung. Die App sendet keine Druckaufträge.
 
-Über **Editionen aus Protokoll laden …** lässt sich nach Wahl des ursprünglichen Eingabeordners eine frühere `Protokoll.txt` öffnen. Die App übernimmt die Edition und Kartenseite der zugeordneten Dateien. Sie setzt fertige Karten, die damals nicht erkannt wurden, direkt ein. Eigene Textänderungen oder zusätzliche Illustrationen sind im Protokoll nicht enthalten.
+Über **Protokoll laden …** lässt sich nach Wahl des ursprünglichen Eingabeordners eine frühere `Protokoll.txt` öffnen. Die App übernimmt die Edition und Kartenseite der zugeordneten Dateien. Eigene Textänderungen oder zusätzliche Illustrationen sind im Protokoll nicht enthalten.
 
 Eingaben sind PNG, JPEG, TIFF, BMP, WebP, einzelne Scryfall-Karten als JSON, PhotoCraft-Projekte und einseitige Karten-PDFs im Verhältnis 63 × 88. Für die PDF-Vorschau wird optional `pdftoppm` im PATH verwendet. Gleichnamige PDF-, .pcraft- und PNG-Dateien zählen nur einmal. Die Automatik bevorzugt bei zeitgleichem Export die PDF, danach das Projekt. Eine mehr als zwei Sekunden neuere Bearbeitung hat Vorrang. Beim Neurendern wird die dazugehörige PNG zur Erkennung verwendet. Hochauflösende Aufträge brauchen ausreichend freien Speicher für die temporären, verlustfrei komprimierten Karten und das PDF.
 
@@ -137,7 +177,8 @@ Für fehlende oder komplexe Rahmen verwendet **Originalbild** das Bild der ausge
 ```powershell
 python photocraft.py --name "Arcane Signet" --out out/signet.png --dpi 2400 --upscale auto
 python photocraft.py --card photocraft_demo.json --art src/img/test.jpg --out out/demo.png --png-only
-python -m unittest -v test_photocraft test_photocraft_pdf test_photocraft_batch test_photocraft_wrap test_photocraft_quality
+python photocraft.py --deck "Druckliste.txt"
+python -m unittest -v test_photocraft test_photocraft_pdf test_photocraft_batch test_photocraft_wrap test_photocraft_quality test_photocraft_decks test_photocraft_ui
 ```
 
 Der Quellcode steht unter der [MPL 2.0](LICENSE.md). Für Drittinhalte gelten die jeweiligen Bedingungen.

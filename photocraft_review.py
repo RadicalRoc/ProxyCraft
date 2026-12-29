@@ -8,10 +8,8 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image,ImageOps
 from photocraft_catalog import face,locate
 from photocraft_batch import modal,paired_face
-from photocraft_assets import reference
-from photocraft_fullart import reconstruct,footer
-from photocraft_engine import styled_rules
-from photocraft_special import rebuild
+from photocraft_fullart import footer
+from photocraft_engine import special_layout
 from photocraft_quality import LIBRARY,select,auto_needed,native_ppi,printer_transform
 from photocraft_sources import PROVIDERS
 
@@ -29,16 +27,14 @@ def inspect_face(entry,opt):
         if template:
             layout="PSD · Text"
         else:
-            path=reference(card,dest)
-            plan=reconstruct(card,path,dest) if not entry.art else None
-            if plan:
-                live=footer(card,plan)
-                return ("Full Art",label,"Rahmen + Motiv","–","–","Text + Fußzeile" if live else "Text · Rasterdetails")
-            result=rebuild(card,path,dest,styled_rules)
-            if not result:
-                raise ValueError("Kein sicherer Neusatz")
-            plan,extracted,_=result
-            layout="Text + Fußzeile" if footer(card,plan) else "Text · Rasterdetails"
+            alternate, result = special_layout(card, entry.art, dest, opt.templates, opt.standard_frames)
+            if alternate:
+                layout = "Standardrahmen · Text"
+            else:
+                plan, extracted, window = result
+                layout = "Text + Fußzeile" if footer(card, plan) else "Text · Rasterdetails"
+                if not window:
+                    return ("Full Art", label, "Rahmen + Motiv", "–", "–", layout)
         if entry.art:
             with Image.open(entry.art) as own:
                 size=ImageOps.exif_transpose(own).size

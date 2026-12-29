@@ -17,17 +17,21 @@ from PIL import Image, ImageOps, ImageTk
 
 from photocraft_batch import EXPORTED, Entry, Options, plan, run, scan, restore_choices, Stopped
 from photocraft_catalog import (
+    VERSION,
     face,
     fetch,
     resolve,
-    search,
     edition_kind,
     token_filename,
     token_query,
 )
-from photocraft_sheets import cuts, slot, reverse_slot, DUPLEX_GAP, inner_ticks
-from photocraft_batch import modal, paired_face, EditionsRequired
+from photocraft_sheets import outer_ticks, slot, reverse_slot, DUPLEX_GAP, inner_ticks
+from photocraft_batch import modal, paired_face, EditionsRequired, FrameReview
 from photocraft_assets import UPSCALE_MODES
+from photocraft_decks import (
+    CardSpec, Match, MAX_COPIES, export_text, gallery_prints, gallery_spec, requested_side, snapshot,
+)
+from photocraft_deck_ui import DeckImport
 
 MODES = {
     "auto": "Automatik",
@@ -114,12 +118,13 @@ def code(card):
 class Editions:
     """A gallery of printings for one position, including repeated copies."""
 
-    def __init__(self, parent, index):
+    def __init__(self, parent, index=None):
         self.parent, self.index = parent, index
-        self.original = parent.paths[index]
+        self.adding = index is None
+        self.original = Path() if self.adding else parent.paths[index]
         self.entry = parent.choices.get(index) or parent.entries.get(index) or Entry(self.original)
         w = self.win = tk.Toplevel(parent.win, bg=PAPER, padx=15, pady=12)
-        w.title("Artwork wählen  /  " + self.original.name)
+        w.title("Karte hinzufügen" if self.adding else "Artwork wählen  /  " + self.original.name)
         w.transient(parent.win)
         w.grab_set()
         w.protocol("WM_DELETE_WINDOW", self.close)
@@ -129,13 +134,22 @@ class Editions:
         self.cards = []
         top = tk.Frame(w, bg=PAPER)
         top.pack(fill="x")
-        text(top, f"Karte {index + 1}     ", 12, True).pack(side="left")
+        text(top, "Kartenname   " if self.adding else f"Karte {index + 1}     ", 12, True).pack(side="left")
         self.name = ttk.Entry(top, width=32)
         self.name.pack(side="left", ipady=4)
         self.name.bind("<Return>", lambda _: self.find())
+        self.language = ttk.Combobox(top, values=("en", "de"), width=4, state="readonly")
+        self.language.set((self.entry.card or {}).get("lang", parent.lang))
+        self.language.pack(side="left", padx=(5, 0))
+        self.language.bind("<<ComboboxSelected>>", lambda _: self.find() if self.name.get().strip() else None)
         button(top, "Suchen", self.find, True).pack(side="left", padx=5)
-        button(top, "Zurücksetzen", lambda: self.choose(None)).pack(side="right")
-        if self.original.suffix.lower() != ".json" and not parent.force:
+        if self.adding:
+            self.quantity = tk.StringVar(value="1")
+            ttk.Spinbox(top, from_=1, to=MAX_COPIES, width=5, textvariable=self.quantity).pack(side="right")
+            text(top, "Anzahl  ", 10, True).pack(side="right")
+        else:
+            button(top, "Zurücksetzen", lambda: self.choose(None)).pack(side="right")
+        if not self.adding and self.original.suffix.lower() != ".json" and not parent.force:
             button(top, "Direkt", self.direct).pack(side="right", padx=4)
         self.status = text(w, "", 9, fg=TEAL, wraplength=790)
         self.status.pack(fill="x", pady=4)
@@ -160,11 +174,20 @@ class Editions:
         name = self.entry.card["name"] if self.entry.card else match[4] if match else ""
         if not name and (numbered := re.fullmatch(r"\d+\s*[-–]\s*(.+)", self.original.stem)):
             name = numbered[1]
+        if self.entry.card and self.entry.card.get("card_faces"):
+            name = face(self.entry.card, self.side)["name"].split(" // ")[0]
         if self.entry.card and edition_kind(self.entry.card) == "Token":
             name = face(self.entry.card, self.side)["name"] + " Token"
-        self.name.insert(0, name or token_filename(self.original))
         button(top, "Nur Tokens", self.find_tokens).pack(side="left")
-        self.find()
+        if self.adding:
+            self.status.configure(text="Namen oder eine Zeile wie „2 Sol Ring (CMM) 410“ eingeben, "
+                                  "mit Enter suchen und das Motiv anklicken.")
+            for item in self.buttons:
+                item.configure(state="disabled")
+            self.name.focus_set()
+        else:
+            self.name.insert(0, name or token_filename(self.original))
+            self.find()
 
     def find_tokens(self):
         name, _ = token_query(self.name.get())
@@ -178,6 +201,9 @@ class Editions:
     def close(self):
         self.token += 1
         self.win.destroy()
+        self.quantity = None
+        for item in self.buttons:
+            item.photo = None
         self.parent.win.grab_set()
 
     def later(self, fn, done):
@@ -200,20 +226,31 @@ class Editions:
         self.win.after(30, poll)
 
     def find(self):
-        self.token += 1
         name = self.name.get().strip()
-        lang = self.parent.lang
-        if self.entry.card:
-            lang = self.entry.card.get("lang", lang)
+        if not name and self.adding:
+            self.status.configure(text="Bitte einen Kartennamen eingeben.")
+            return
+        self.token += 1
+        lang = self.language.get()
         self.count.configure(text="")
         self.status.configure(text="Drucke werden gesucht …")
         self.cards = []
         for b in self.buttons:
             b.configure(state="disabled", image="", text="")
+        try:
+            spec = gallery_spec(name) if name else None
+        except ValueError as exc:
+            self.status.configure(text=str(exc))
+            return
+        if spec and spec.lang:
+            self.language.set(spec.lang)
+        if self.adding and spec and re.match(r"^\d+(?:[xX×])?\s+", name) and not name.startswith("1996 World"):
+            self.quantity.set(str(spec.quantity))
 
         def read():
-            if name:
-                return search(name, lang), self.side
+            if spec:
+                cards = gallery_prints(spec, lang)
+                return cards, requested_side(spec, cards[0])
             return resolve("", self.original, lang)[:2]
 
         def found(pair):
@@ -232,9 +269,8 @@ class Editions:
             return
         self.page = page
         self.token += 1
-        self.status.configure(
-            text="Eine Ausgabe anklicken, um sie für diesen Platz zu übernehmen. „Zurücksetzen“ hebt die Wahl auf."
-        )
+        self.status.configure(text="Motiv anklicken, um die Karte in der gewählten Anzahl hinzuzufügen."
+                              if self.adding else "Ausgabe anklicken. „Zurücksetzen“ hebt die Wahl auf.")
         self.count.configure(
             text=f"{len(self.cards)} Ausgaben    ·    {page + 1} / {(len(self.cards) + 7) // 8}"
         )
@@ -288,6 +324,20 @@ class Editions:
         else:
             c = self.cards[j]
             side = c.get("_token_side", self.side) if c.get("card_faces") else 0
+            if self.adding:
+                value = self.quantity.get().strip()
+                if not re.fullmatch(r"[0-9]{1,4}", value) or not 1 <= int(value) <= MAX_COPIES:
+                    self.status.configure(text=f"Bitte eine Anzahl von 1 bis {MAX_COPIES} angeben.")
+                    return
+                spec = CardSpec(c["name"], int(value), c["set"], c["collector_number"],
+                                c.get("id", ""), c["lang"], source="Einzelkarte")
+                try:
+                    self.parent.add_matches([Match(spec, c, side)])
+                except (ValueError, OSError) as exc:
+                    self.status.configure(text=str(exc))
+                    return
+                self.close()
+                return
             if (
                 self.entry.direct
                 and self.entry.card
@@ -303,6 +353,8 @@ class Editions:
         self.apply()
 
     def apply(self):
+        self.parent.job = None
+        self.parent.lock(False)
         self.parent.entries.pop(self.index, None)
         self.parent.images.pop(self.index, None)
         self.parent.back_images.pop(self.index, None)
@@ -325,6 +377,7 @@ class BatchWindow:
         self.busy = False
         self.job = None
         self.paths = []
+        self.manual = False
         self.entries = {}
         self.choices = {}
         self.images = {}
@@ -336,7 +389,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.6.1")
+        win.title(f"ProxyCraft   ·   Druckbögen   /   {VERSION}")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -348,7 +401,7 @@ class BatchWindow:
         header.pack(fill="x")
         text(header, "ProxyCraft", 17, True, "white").pack(side="left")
         text(header, "   /   Druckbögen", 12, False, "#9fbdc6").pack(side="left")
-        button(header, "Einzelkarte  ↗", self.single).pack(side="right")
+        button(header, "Einzelkarten-Editor  ↗", self.single).pack(side="right")
         from photocraft_review import quality_window
         self.quality=button(header,"Bildqualität",lambda:quality_window(self))
         self.quality.pack(side="right",padx=4)
@@ -356,7 +409,7 @@ class BatchWindow:
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
         self.review_button = button(header, "Offene Editionen", self.review, True)
-        text(header, "PhotoCraft    0.6.1", 9, False, "#aac8cf").pack(side="right", padx=18)
+        text(header, f"PhotoCraft    {VERSION}", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)
@@ -412,19 +465,20 @@ class BatchWindow:
         def section(parent, title):
             text(row(parent, (13, 3)), title, 11, True, TEAL).pack(side="left")
 
-        section(left, "Karten")
+        section(left, "Druckliste")
         r = row(left)
-        control(
-            button(r, "Ordner wählen …", lambda: self.pick(True), True),
-            side="left",
-            fill="x",
-            expand=True,
-        )
-        control(button(r, "Neu laden", self.refresh), side="right", padx=(5, 0))
+        control(button(r, "Deckliste …", self.deck, True), side="left", fill="x", expand=True)
+        control(button(r, "+ Karte", self.add_card, True), side="left", fill="x", expand=True, padx=(5, 0))
+        r = row(left)
+        control(button(r, "Ordner …", lambda: self.pick(True)), side="left", fill="x", expand=True)
+        control(button(r, "+ Dateien", self.add_files), side="left", fill="x", expand=True, padx=4)
+        control(button(r, "Neu laden", self.reload), side="left", fill="x", expand=True)
         self.input = text(row(left), "", 9, fg=TEAL, width=1)
         self.input.pack(fill="x")
-        self.recursive = toggle(row(left, 0), "Unterordner einbeziehen", False, self.refresh)
-        control(button(row(left), "Editionen aus Protokoll laden …", self.restore))
+        self.recursive = toggle(row(left, 0), "Unterordner einbeziehen", False, self.reload)
+        r = row(left)
+        control(button(r, "Protokoll laden …", self.restore), side="left", fill="x", expand=True)
+        control(button(r, "Liste sichern …", self.save_list), side="left", fill="x", expand=True, padx=(4, 0))
         self.filter = tk.StringVar()
         r = row(left, 6)
         text(r, "Suche", 9, True).pack(side="left", padx=(0, 8))
@@ -433,6 +487,11 @@ class BatchWindow:
         self.filter.trace_add("write", lambda *_: self.filter_rows())
         self.detail = text(left, "", 9, fg=TEAL, width=1, wraplength=275, height=3, justify="left")
         self.detail.pack(side="bottom", fill="x", padx=13, pady=5)
+        actions = tk.Frame(left, bg="white")
+        actions.pack(side="bottom", padx=10, pady=(4, 0), fill="x")
+        control(button(actions, "+1 Kopie", self.duplicate), side="left", fill="x", expand=True)
+        control(button(actions, "Entfernen", self.remove), side="left", fill="x", expand=True, padx=4)
+        control(button(actions, "Leeren", self.clear), side="left", fill="x", expand=True)
         holder = tk.Frame(left, bg="white")
         holder.pack(fill="both", expand=True, padx=9)
         style = ttk.Style(win)
@@ -460,7 +519,7 @@ class BatchWindow:
             show="headings",
             columns=("name", "state"),
             height=7,
-            selectmode="browse",
+            selectmode="extended",
             style="Cards.Treeview",
         )
         for key, title, width in [("name", "Karte", 154), ("state", "Ausgabe", 115)]:
@@ -474,6 +533,11 @@ class BatchWindow:
         scroll.pack(side="right", fill="y")
         self.table.bind("<Double-1>", self.open_selected)
         self.table.bind("<Return>", self.open_selected)
+        self.table.bind("<Delete>", lambda _: self.remove())
+        self.table.bind("<Control-d>", lambda _: self.duplicate())
+        win.bind("<Control-o>", lambda _: self.deck())
+        win.bind("<Control-n>", lambda _: self.add_card())
+        win.bind("<Control-s>", lambda _: self.save_list())
         self.table.bind("<<TreeviewSelect>>", self.select)
         section(right, "Drucklayout")
         text(row(right), "DIN A4    /    63 × 88 mm    /    100 %", 9).pack(side="left")
@@ -533,6 +597,7 @@ class BatchWindow:
         self.up.current(app.up.current())
         self.vinyl = toggle(row(right, 0), "Vinyl · Blau und Cyan sanfter", True)
         self.layered = toggle(row(right, 0), "PhotoCraft-Projekte speichern", True)
+        self.standard_frames = toggle(row(right, 0), "Standardrahmen als Ersatz", False)
         section(right, "Ausgabe")
         control(button(row(right), "Zielordner ändern …", lambda: self.pick(False)))
         self.output = text(row(right), self.target.name, 9, fg=TEAL, width=1)
@@ -556,7 +621,12 @@ class BatchWindow:
         self.canvas.bind(
             "<MouseWheel>", lambda e: self.show(self.page + (-1 if e.delta > 0 else 1))
         )
-        self.refresh()
+        # A previous single-card export in the output folder must never get
+        # appended to a new deck or a new one-card job on launch.
+        if startup and source is None and not selection:
+            self.set_list([], {})
+        else:
+            self.refresh()
         if selection:
             self.restore(selection)
 
@@ -572,9 +642,10 @@ class BatchWindow:
     def filter_rows(self):
         needle = self.filter.get().strip().casefold()
         for i, p in enumerate(self.paths):
-            if needle in (p.stem + " " + self.table.set(str(i), "state")).casefold():
+            if needle in (" ".join(self.table.item(str(i), "values")) + " " + p.stem).casefold():
                 self.table.move(str(i), "", "end")
             else:
+                self.table.selection_remove(str(i))
                 self.table.detach(str(i))
 
     @property
@@ -586,10 +657,11 @@ class BatchWindow:
             i
             for i in range(len(self.paths))
             if (e := self.choices.get(i) or self.entries.get(i)) and not e.card
+            and (self.force or e.reason.startswith("Ausgabe wählen"))
         ]
 
     def update_review(self):
-        count = len(self.unresolved()) if self.force else 0
+        count = len(self.unresolved())
         if count:
             self.review_button.configure(
                 text=f"{count} offen  ›", state="disabled" if self.busy else "normal"
@@ -601,7 +673,7 @@ class BatchWindow:
 
     def review(self):
         missing = self.unresolved()
-        if self.busy or not self.force or not missing:
+        if self.busy or not missing:
             return
         i = missing[0]
         self.filter.set("")
@@ -629,6 +701,7 @@ class BatchWindow:
             online=self.app.online.get(),
             sharpen=self.app.sharpen.get(),
             profile=self.profile,
+            standard_frames=self.standard_frames.get(),
         )
 
     def pick(self, source):
@@ -637,11 +710,106 @@ class BatchWindow:
         )
         if p:
             if source:
-                self.source = Path(p)
-                self.refresh()
+                self.load_folder(Path(p))
             else:
                 self.target = Path(p)
                 self.output.configure(text=self.target.name)
+
+    def deck(self, initial=""):
+        if not self.busy:
+            return DeckImport(self, initial)
+
+    def add_card(self):
+        if not self.busy:
+            return Editions(self)
+
+    def save_list(self):
+        if self.busy:
+            return
+        try:
+            value = export_text([self.choices.get(i) or self.entries.get(i) for i in range(len(self.paths))])
+            filename = filedialog.asksaveasfilename(
+                parent=self.win, title="Druckliste mit gewählten Ausgaben sichern", defaultextension=".txt",
+                initialfile="Druckliste.txt", filetypes=[("Deckliste", "*.txt")],
+            )
+            if filename:
+                Path(filename).write_text(value, "utf-8-sig")
+                self.status.configure(text="Druckliste gesichert · " + Path(filename).name)
+        except (ValueError, OSError) as exc:
+            messagebox.showwarning("Druckliste sichern", str(exc), parent=self.win)
+
+    def add_files(self):
+        if self.busy:
+            return
+        files = filedialog.askopenfilenames(
+            parent=self.win, initialdir=self.source, title="Karten zum Bogen hinzufügen",
+            filetypes=[("Karten", "*.png *.jpg *.jpeg *.tif *.tiff *.webp *.bmp *.pdf *.pcraft *.json")],
+        )
+        if files:
+            first = len(self.paths)
+            self.set_list([*self.paths, *map(Path, files)], self.choices, first)
+
+    def add_matches(self, matches, append=True):
+        if self.busy:
+            return
+        entries = snapshot(matches)
+        paths = list(self.paths) if append else []
+        choices = self.choices.copy() if append else {}
+        first = len(paths)
+        for entry in entries:
+            choices[len(paths)] = entry
+            paths.append(entry.path)
+        self.set_list(paths, choices, first)
+
+    def set_list(self, paths, choices, focus=0):
+        self.manual = True
+        self.paths, self.choices = paths, choices
+        self.refresh(keep=True)
+        if paths:
+            i = str(min(focus, len(paths) - 1))
+            self.table.selection_set(i)
+            self.table.focus(i)
+            self.table.see(i)
+
+    def duplicate(self):
+        selected = set(map(int, self.table.selection()))
+        if self.busy or not selected:
+            return
+        order = [i for i in range(len(self.paths)) for _ in range(2 if i in selected else 1)]
+        choices = {n: self.choices[i] for n, i in enumerate(order) if i in self.choices}
+        self.set_list([self.paths[i] for i in order], choices, min(selected) + 1)
+
+    def remove(self):
+        selected = set(map(int, self.table.selection()))
+        if self.busy or not selected:
+            return
+        order = [i for i in range(len(self.paths)) if i not in selected]
+        choices = {n: self.choices[i] for n, i in enumerate(order) if i in self.choices}
+        self.set_list([self.paths[i] for i in order], choices, min(selected))
+
+    def clear(self):
+        if self.busy:
+            return
+        if self.paths and not messagebox.askyesno(
+            "Druckliste leeren", "Alle Karten vom Bogen nehmen? Die Quelldateien bleiben erhalten.",
+            parent=self.win,
+        ):
+            return
+        self.set_list([], {})
+
+    def reload(self):
+        # Changing a render setting or refreshing a mixed list must not revive
+        # removed files or collapse two copies with different artwork choices.
+        self.refresh(keep=self.manual)
+
+    def load_folder(self, source):
+        if self.manual and self.paths and not messagebox.askyesno(
+            "Kartenordner laden", "Die aktuelle Druckliste durch diesen Ordner ersetzen?",
+            parent=self.win,
+        ):
+            return
+        self.source = source
+        self.refresh()
 
     def restore(self, path=None):
         if not self.paths:
@@ -697,23 +865,28 @@ class BatchWindow:
         if self.busy:
             return
         try:
-            files = (
-                scan(self.source, self.recursive.get(), rerender=self.mode.current() >= 2)
-                if self.source.is_dir()
-                else []
-            )
+            if keep and self.manual:
+                files = list(self.paths)
+            else:
+                files = (scan(self.source, self.recursive.get(), rerender=self.mode.current() >= 2)
+                         if self.source.is_dir() else [])
         except OSError as exc:
             messagebox.showerror("Ordner", str(exc), parent=self.win)
             return
-        prev = {v.path: v for v in self.choices.values()}
+        if keep and self.manual:
+            choices = self.choices.copy()
+        else:
+            self.manual = False
+            prev = {v.path: v for v in self.choices.values()}
+            choices = {i: prev[p] for i, p in enumerate(files) if p in prev}
         if self.force:
-            prev = {
-                p: replace(e, direct=False, reason="Edition übernommen") if e.direct else e
-                for p, e in prev.items()
-                if e.card
+            choices = {
+                i: replace(e, direct=False, reason="Edition übernommen") if e.direct else e
+                for i, e in choices.items()
+                if e.card or e.reason.startswith("Ausgabe wählen")
             }
         self.paths = files
-        self.choices = {i: prev[p] for i, p in enumerate(files) if p in prev}
+        self.choices = choices
         self.job = None
         self.entries.clear()
         self.errors.clear()
@@ -722,9 +895,10 @@ class BatchWindow:
         self.generation += 1
         self.table.delete(*self.all_rows)
         self.all_rows = [str(i) for i in range(len(files))]
-        self.input.configure(text=self.source.name)
+        self.input.configure(text="Eigene Auswahl" if self.manual else self.source.name)
         for i, p in enumerate(files):
-            self.table.insert("", "end", iid=str(i), values=(p.stem, "Bereit"))
+            name = re.sub(r"^\d{4} - ", "", p.stem) if p.suffix.lower() == ".json" else p.stem
+            self.table.insert("", "end", iid=str(i), values=(name, "Bereit"))
         self.filter.set("")
         for i, entry in self.choices.items():
             self.describe(i, entry)
@@ -732,10 +906,10 @@ class BatchWindow:
         self.status.configure(
             text=f"{len(files)} Dateien   ·   {(len(files) + 8) // 9} Bogen"
             if files
-            else "Bitte einen Kartenordner auswählen."
+            else "Deckliste, einzelne Karte oder Ordner hinzufügen."
         )
         self.detail.configure(
-            text="Alle Karten werden neu gesetzt. Offene Editionen vor dem Export wählen. Kein Ersatz durch fertige Kartenbilder."
+            text="Alle Karten werden neu gesetzt. Doppelklick ändert das Motiv. Auch einzelne Karten erhalten Schnittmarken."
             if self.force
             else "Vorschau der Vorlagen vor dem Rendern. Doppelklick auf eine Datei öffnet die Editionsauswahl."
         )
@@ -783,8 +957,12 @@ class BatchWindow:
             self.edit(int(self.table.selection()[0]))
 
     def clicked(self, event):
-        if not self.paths and not self.busy:
-            self.pick(True)
+        if self.busy:
+            return
+        if not self.paths or (self.next_slot and
+                self.next_slot[0] <= event.x <= self.next_slot[2] and
+                self.next_slot[1] <= event.y <= self.next_slot[3]):
+            self.add_card()
             return
         for i, (x, y, w, h) in self.rectangles.items():
             if x <= event.x < x + w and y <= event.y < y + h:
@@ -824,9 +1002,10 @@ class BatchWindow:
         if not self.busy and not self.job:
             n = (len(normal) + 8) // 9
             self.status.configure(
-                text=f"{len(self.paths)} Karten    ·    {n} Bogen    ·    {len(paired)} MDFC"
+                text=("1 Karte" if len(self.paths) == 1 else f"{len(self.paths)} Karten")
+                + f"    ·    {n} Bogen    ·    {len(paired)} MDFC"
                 if self.paths
-                else "Wähle einen Kartenordner."
+                else "Deckliste, einzelne Karte oder Ordner hinzufügen."
             )
         return len(paired)
 
@@ -872,7 +1051,12 @@ class BatchWindow:
 
     def describe(self, i, entry):
         state = code(entry.card) if entry.card else entry.reason
-        if self.force and not entry.card:
+        if self.paths[i].suffix.lower() == ".json":
+            # A user can replace an imported card in the gallery. The source
+            # file still has its original name, even after choosing a new one.
+            name = (entry.card or {}).get("name") or re.sub(r"^\d{4} - ", "", self.paths[i].stem)
+            self.table.set(str(i), "name", name)
+        if not entry.card and (self.force or entry.reason.startswith("Ausgabe wählen")):
             self.errors[i] = entry.reason
             state = "Ausgabe wählen"
         self.update_review()
@@ -897,6 +1081,7 @@ class BatchWindow:
         canvas.delete("all")
         self.photos = []
         self.rectangles = {}
+        self.next_slot = None
         name, indices = self.pages[self.page]
         back = name == "Rückseite"
         images = self.back_images if back else self.images
@@ -933,30 +1118,23 @@ class BatchWindow:
             canvas.create_text(
                 cw / 2,
                 ch / 2 - 12,
-                text="Kartenordner wählen",
+                text="+ Karte hinzufügen",
                 font=("Segoe UI", 13, "bold"),
                 fill="white",
             )
             canvas.create_text(
                 cw / 2,
                 ch / 2 + 15,
-                text="PNG, JPG, PDF, JSON oder .pcraft",
+                text="oder links eine Deckliste öffnen",
                 font=("Segoe UI", 9),
                 fill="#8ddccc",
             )
             return
         if not back:
-            xs, ys = cuts(len(indices), gap)
-            for x in xs:
-                for y in (3, 291):
-                    canvas.create_line(
-                        ox + x * k, oy + y * k, ox + x * k, oy + (y + 3) * k, fill="#89999e"
-                    )
-            for y in ys:
-                for x in (2, 205):
-                    canvas.create_line(
-                        ox + x * k, oy + y * k, ox + (x + 3) * k, oy + y * k, fill="#89999e"
-                    )
+            for x0, y0, x1, y1 in outer_ticks(len(indices), gap):
+                canvas.create_line(
+                    ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k, fill="#78888e"
+                )
         # Preview the same dark backing under the gutter strokes as in print.
         if gap and not back:
             bleed = min(1, gap / 2)
@@ -1015,6 +1193,16 @@ class BatchWindow:
                 canvas.create_line(
                     ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k, fill="white", width=1
                 )
+        if name == "Bogen" and len(indices) < 9 and not self.busy and not self.job:
+            # Only a control in the preview. Keep its outline clear of the trim
+            # marks on the previous row and never put it on a duplex back.
+            a, b = slot(len(indices), gap)
+            x, y = ox + a * k, oy + b * k
+            self.next_slot = x, y, x + 63 * k, y + 88 * k
+            canvas.create_rectangle(x + 5 * k, y + 5 * k, x + 58 * k, y + 83 * k,
+                                    outline="#aed0c8", dash=(4, 3), fill="#f3f9f8")
+            canvas.create_text(x + 31.5 * k, y + 44 * k, text="+ Karte" if k > 1.45 else "+",
+                               font=("Segoe UI", 10, "bold"), fill=TEAL)
 
     def show(self, page):
         self.regroup()
@@ -1034,7 +1222,8 @@ class BatchWindow:
         self.hint.configure(
             text="Über die lange Kante wenden  ·  vorne schneiden"
             if back
-            else "Karte anklicken, um das Artwork zu wählen"
+            else "Karte anklicken, um das Artwork zu wählen" if indices
+            else "Eine bis neun Karten pro A4-Bogen mit Schnittmarken"
         )
         self.draw()
         self.token += 1
@@ -1058,6 +1247,8 @@ class BatchWindow:
                         return None, small(Entry(p)), exc
                     except Exception:
                         raise exc
+                if not entry.card and entry.reason.startswith("Ausgabe wählen"):
+                    return entry, None, ValueError(entry.reason)
                 view = paired_face(entry, int(back)) if opt.duplex and modal(entry) else entry
                 try:
                     return entry, small(view), None
@@ -1082,10 +1273,13 @@ class BatchWindow:
                         self.entries[i] = entry
                         changed = name == "Bogen" and modal(entry) and opt.duplex
                     if error:
-                        raise error
-                    self.errors.pop(i, None)
-                    if not self.job:
+                        self.errors[i] = str(error)
+                    else:
+                        self.errors.pop(i, None)
+                    if not self.job and entry:
                         self.describe(i, entry)
+                    if error and not (entry and entry.reason.startswith("Ausgabe wählen")):
+                        raise error
                 except Exception as exc:
                     self.errors[i] = str(exc)
                     self.table.set(str(i), "state", "Prüfen")
@@ -1112,7 +1306,7 @@ class BatchWindow:
         if self.profile and (not self.force or self.vinyl.get()):
             messagebox.showwarning("ICC-Profil","Für das Druckerprofil bitte „Immer alle neu rendern“ wählen und Vinyl ausschalten. Alternativ das ICC-Profil unter Bildqualität entfernen.",parent=self.win)
             return
-        if self.force and self.unresolved():
+        if self.unresolved():
             self.review()
             return
         for i, entry in self.entries.items():
@@ -1138,10 +1332,13 @@ class BatchWindow:
         events = queue.Queue()
         files = [self.choices.get(i) or self.entries.get(i) or p for i, p in enumerate(self.paths)]
         for i in range(len(files)):
+            if self.errors.get(i, "").startswith("Rahmen prüfen · "):
+                self.errors.pop(i)
             self.table.set(str(i), "state", "Wartet")
         self.status.configure(text="Auftrag wird vorbereitet …")
         task = self.app.pool.submit(
-            run, files, self.target, self.options(), lambda *args: events.put(args), self.cancel
+            run, files, self.target, self.options(), lambda *args: events.put(args), self.cancel,
+            preflight=True,
         )
 
         def poll():
@@ -1190,6 +1387,42 @@ class BatchWindow:
                     self.describe(i, e)
                 self.status.configure(text=str(exc))
                 self.review()
+                return
+            except FrameReview as exc:
+                self.lock(False)
+                self.entries.update(enumerate(exc.entries))
+                for i, entry in enumerate(exc.entries):
+                    self.describe(i, entry)
+                for i, hint in exc.issues.items():
+                    self.errors[i] = "Rahmen prüfen · " + hint
+                    self.table.set(str(i), "state", "Rahmen prüfen")
+                    self.table.item(str(i), tags=("review",))
+                i = next(iter(exc.issues))
+                self.table.selection_set(str(i))
+                self.table.see(str(i))
+                self.go_to(i)
+                self.status.configure(text=str(exc))
+                if exc.can_replace:
+                    quantity = "dieser Karte" if len(exc.issues) == 1 else f"{len(exc.issues)} Karten"
+                    examples = ", ".join(dict.fromkeys(exc.issues.values()))
+                    if len(examples) > 160:
+                        examples = examples[:157] + " …"
+                    if messagebox.askyesno(
+                        "Sonderrahmen prüfen",
+                        f"Bei {quantity} lässt sich der gewählte Rahmen nicht "
+                        f"sicher neu setzen.\n\n{examples}\n\n"
+                        "Mit den gewählten Illustrationen im Standardrahmen fortfahren? "
+                        "Der Ausschnitt kann sich ändern.",
+                        parent=self.win,
+                    ):
+                        self.standard_frames.set(True)
+                        self.start()
+                else:
+                    messagebox.showwarning(
+                        "Rahmen prüfen", exc.issues[i] + "\n\nBitte die markierten Ausgaben "
+                        "oder die Vorlagen prüfen. Es wurde noch nichts gerendert.",
+                        parent=self.win,
+                    )
                 return
             except Stopped:
                 self.status.configure(text="Prüfung gestoppt.")

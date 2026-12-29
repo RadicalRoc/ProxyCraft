@@ -1,11 +1,15 @@
 """Offline checks for edition-dependent wrapping, without card artwork."""
 
+import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from photocraft_engine import styled, styled_rules, printed_punctuation
+from photocraft_engine import styled, styled_rules, printed_punctuation, modal_label, styled_body
+from photocraft_printing import printed_candidate
 from photocraft_wrap import (
     headline_fit,
     Row,
@@ -18,6 +22,69 @@ from photocraft_wrap import (
 
 
 class WrapTests(unittest.TestCase):
+    def test_modal_scan_skips_arrow_and_preserves_last_line(self):
+        pic = Image.new("L", (744, 1040), 240)
+        draw = ImageDraw.Draw(pic)
+        draw.rectangle((66, 880, 480, 906), fill=15)
+        draw.rectangle((45, 930, 353, 948), fill=15)
+        draw.rectangle((58, 657, 59, 950), fill=15)
+        self.assertEqual(ink_rows(pic, True, modal=True), (Row(907, 418),))
+
+    def test_thin_dash_and_quotes_can_extend_the_ink(self):
+        pic = Image.new("L", (744, 1040), 240)
+        draw = ImageDraw.Draw(pic)
+        draw.rectangle((66, 690, 250, 712), fill=10)
+        draw.line((260, 704, 294, 704), fill=10)
+        draw.rectangle((66, 742, 175, 757), fill=10)
+        draw.rectangle((180, 735, 186, 740), fill=10)
+        self.assertEqual([r.width for r in ink_rows(pic, False, punctuation=True)], [232, 124])
+
+    def test_opposite_face_hint_includes_pt_or_mana_ability(self):
+        creature = dict(type_line="Legendary Creature — Human", power="1", toughness="1",
+                        mana_cost="{1}{U}")
+        self.assertEqual(modal_label(creature, "en"), ("1/1 Creature", "{1}{U}"))
+        land = dict(type_line="Land", oracle_text="First line.\n{T}: Add {B}.")
+        self.assertEqual(modal_label(land, "en"), ("Land", "{T}: Add {B}."))
+
+    def test_mh3_candidate_requires_english_unedited_back(self):
+        rules = "As this land enters, you may pay 3 life. If you don’t, it enters tapped.\n{T}: Add {B}."
+        card = dict(name="Fell Mire", set="mh3", lang="en", layout="modal_dfc", _side=1, frame="2015")
+        candidate = printed_candidate(card, rules)
+        self.assertTrue(candidate.startswith("As Fell Mire enters the battlefield,"))
+        self.assertTrue(candidate.endswith("enters the battlefield tapped.\n{T}: Add {B}."))
+        for changed in (dict(_side=0), dict(lang="de"), dict(_custom_text=True),
+                        dict(printed_text=rules), dict(set="other"), dict(layout="normal")):
+            self.assertEqual(printed_candidate({**card, **changed}, rules), rules)
+        text, runs = styled_body(candidate, "Flavor")
+        self.assertEqual(text[runs[-1]["start"]:runs[-1]["end"]], "Flavor")
+        self.assertTrue(runs[-1]["italic"])
+
+    def test_mdd_watermark_does_not_remove_other_abilities(self):
+        card = dict(name="Island", type_line="Basic Land — Island", lang="en", set="mdd",
+                    flavor_text="Flavor", frame="2015")
+        rules = "({T}: Add {U}.)"
+        self.assertEqual(printed_candidate(card, rules), "")
+        self.assertEqual(printed_candidate(card, rules + " Other."), rules + " Other.")
+        for changed in (dict(flavor_text=""), dict(_custom_text=True), dict(set="xyz")):
+            self.assertEqual(printed_candidate({**card, **changed}, rules), rules)
+
+    def test_local_printing_requires_exact_id_name_number_and_equivalent_text(self):
+        card = dict(name="Test Land", type_line="Land", lang="en", set="xyz", frame="2015",
+                    collector_number="42", id="wanted")
+        rules = "This land enters tapped."
+        original = "Test Land enters the battlefield tapped."
+        row = dict(name="Test Land", number="42", language="English", originalText=original,
+                   identifiers={"scryfallId": "wanted"})
+        with TemporaryDirectory() as temp, patch("photocraft_printing.SETTINGS", {"mtgjson": temp}):
+            path = Path(temp) / "XYZ.json"
+            self.assertEqual(printed_candidate(card, rules), rules)
+            path.write_text(json.dumps({"data": {"cards": [row]}}), "utf-8")
+            self.assertEqual(printed_candidate(card, rules), original)
+            self.assertEqual(printed_candidate(card, "A different ability."), "A different ability.")
+            for changed in (dict(id="other"), dict(collector_number="12"), dict(name="Other"),
+                            dict(_custom_text=True), dict(lang="de"), dict(set="../xyz")):
+                self.assertEqual(printed_candidate({**card, **changed}, rules), rules)
+
     def test_ability_and_reminder_runs_do_not_cover_mana(self):
         text, runs = styled_rules("Photographic Reflexes — Draw a card.\nFlying (Pay {U} to draw.)")
         self.assertEqual(

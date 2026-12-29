@@ -3,6 +3,36 @@ from PIL import Image
 from photocraft_catalog import cv2, np
 
 
+def alias_crop(image):
+    """Keep the original title bar out of art when a renamed card is set anew.
+
+    Some Scryfall crops include a second title in a dark strip. Require white
+    type in the centre, dark margins and a straight coloured frame rule under
+    it. Leave ambiguous art alone. Coordinates refer to a 320 x 232 preview.
+    """
+    w, h = image.size
+    if h < 232 or not 1.33 < w / h < 1.42:
+        return image
+    preview = image.resize((320, 232), Image.Resampling.BOX)
+    top = np.asarray(preview, dtype=np.float32)[:26, 40:280]
+    strip = top[1:12].mean(axis=2)
+    margins = np.hstack((strip[:, :36], strip[:, -36:]))
+    bright = strip[:, 36:-36] > 145
+    if np.percentile(margins, 95) > 85 or not 0.02 < bright.mean() < 0.36:
+        return image
+    if not (bright[:, :84].any() and bright[:, 84:].any()):
+        return image
+    colors = top.mean(axis=1)
+    rule = (top.std(axis=1).max(axis=1) < 20) & (np.ptp(colors, axis=1) > 78)
+    lines = np.flatnonzero(rule)
+    if not (2 <= len(lines) <= 5 and lines[0] >= 12 and lines[-1] <= 22
+            and np.all(np.diff(lines) == 1)):
+        return image
+    y = round((int(lines[-1]) + 3) * h / 232)
+    x = round(w * y / (2 * h))
+    return image.crop((x, y, w - x, h))
+
+
 def png_crop(reference, scan):
     """Use the lossless printing only if the exact crop can be located with no resampling."""
     w, h = reference.size

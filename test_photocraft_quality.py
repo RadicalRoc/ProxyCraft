@@ -259,6 +259,24 @@ class SelectionTests(unittest.TestCase):
         self.assertIsNone(quality.remote(dict(self.card, illustration_id="other"), self.ref, self.raw)[0])
         self.assertEqual(self.candidates.call_count, 3)
 
+    def test_promotional_sol_ring_is_ignored_even_after_an_earlier_cache_hit(self):
+        promotional = quality.PICS + "pics/art/fvr/012_1.jpg"
+        wallpaper = quality.PICS + "pics/art/fvr/012_2.jpg"
+        self.assertIn(promotional, quality.EXCLUDED_URLS)
+        self.assertIn(wallpaper, quality.EXCLUDED_URLS)
+        self.candidates.return_value = [("MTGPics", promotional)]
+        self.download.return_value = encoded(texture())
+        with patch.object(quality, "EXCLUDED_URLS", set()):
+            previous, _ = quality.remote(self.card, self.ref, self.raw)
+            self.assertEqual(previous.info["SourceURL"], promotional)
+        self.download.reset_mock()
+        self.candidates.return_value = [
+            ("MTGPics", promotional), ("MTGPics", wallpaper), ("Original Magic Art", "clean")
+        ]
+        current, source = quality.remote(self.card, self.ref, self.raw)
+        self.assertEqual((source, current.info["SourceURL"]), ("Original Magic Art", "clean"))
+        self.download.assert_called_once_with("clean", 20_000_000)
+
     def test_special_frame_reference_is_local(self):
         path = self.root / "ref.png"
         path.write_bytes(self.raw)
@@ -271,6 +289,23 @@ class SelectionTests(unittest.TestCase):
         img, source = quality.select(self.card)
         self.assertEqual(source, "Scryfall PNG")
         self.assertEqual(img.tobytes(), self.ref.tobytes())
+
+    def test_only_crop_duplicate_alias_strip_in_a_reference(self):
+        image = texture()
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 639, 35), fill="#171019")
+        for x in range(225, 415, 11):
+            draw.rectangle((x, 6, x + 3, 19), fill="white")
+        self.fetch.return_value = encoded(image)
+        renamed = dict(self.card, flavor_name="Alternate title")
+        self.assertEqual(quality.select(renamed, False)[0].size, image.size)
+        draw.rectangle((25, 30, 615, 33), fill="#de3533")
+        self.fetch.return_value = encoded(image)
+        self.assertEqual(quality.select(self.card, False)[0].size, image.size)
+        cropped, source = quality.select(renamed, False)
+        self.assertEqual(source, "Scryfall")
+        self.assertEqual(cropped.height, 426)
+        self.assertAlmostEqual(cropped.width / cropped.height, image.width / image.height, places=2)
 
     def test_corrupt_png_still_allows_valid_gallery(self):
         self.fetch.side_effect = [self.raw, b"not a png"]
