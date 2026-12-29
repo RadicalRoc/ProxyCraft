@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.6.0. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.6.1. German desktop and command line."""
 
 import argparse
 import io
@@ -54,7 +54,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("ProxyCraft  /  Einzelkarte  0.6.0")
+        root.title("ProxyCraft  /  Einzelkarte  0.6.1")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -132,7 +132,7 @@ class Studio:
 
         head = row()
         caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.6.0", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.6.1", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -184,7 +184,7 @@ class Studio:
         caption(r, "03     Ausgabe", 11, "#126f66", True).pack(side="left")
         self.measure = caption(r, "", 10, "#126f66", True)
         self.measure.pack(side="right")
-        for title,variable in [("Schärfen",self.sharpen),("MTGPics",self.online)]:
+        for title,variable in [("Schärfen",self.sharpen),("Bildsuche",self.online)]:
             check=tk.Checkbutton(r,text=title,variable=variable,bg=r["bg"],fg="#263948",font=("Segoe UI",9))
             check.pack(side="right",padx=3)
             self.widgets.append((check,"normal"))
@@ -687,13 +687,15 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--dpi", type=int, default=2400)
     parser.add_argument("--upscale", choices=tuple(UPSCALE_MODES), default="auto")
-    parser.add_argument("--no-mtgpics",action="store_true",help="Keine zusätzliche MTGPics-Suche")
+    parser.add_argument("--no-art-search", "--no-mtgpics", action="store_true",
+                        help="Zusätzliche Online-Bildquellen deaktivieren")
     parser.add_argument("--no-sharpen",action="store_true",help="Feinschärfung abschalten")
     parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
     if not any((args.card, args.name, args.art, args.out)):
-        gui(args.template, args.folder, args.source, args.selection, args.render_all, args.dpi,not args.no_mtgpics,not args.no_sharpen)
+        gui(args.template, args.folder, args.source, args.selection, args.render_all, args.dpi,
+            not args.no_art_search, not args.no_sharpen)
         return
     if not args.out:
         parser.error("--out fehlt")
@@ -716,7 +718,7 @@ def main():
             args.upscale,
             1 if args.back else side,
             pdf=not args.png_only,
-            online=not args.no_mtgpics,sharpen=not args.no_sharpen,
+            online=not args.no_art_search, sharpen=not args.no_sharpen,
         )
     except Exception as exc:
         parser.exit(1, f"{exc}\n")

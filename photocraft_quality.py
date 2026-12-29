@@ -1,58 +1,22 @@
-"""Edition-locked illustration search. Only public set and collector IDs go online."""
+"""Edition-locked illustration search and print preparation."""
 
 import hashlib
-import html
 import io
 import os
 import re
 import time
-import unicodedata
+from http.client import HTTPException
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from threading import Lock
-from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 from PIL import Image, ImageCms, ImageOps
+from PIL.PngImagePlugin import PngInfo
 from photocraft_catalog import HOME, cv2, np, fetch
+from photocraft_match import png_crop, registered_art
+from photocraft_sources import PICS, PORTFOLIOS, candidates, download
 
 LIBRARY = HOME / "Artworks"
 CACHE = HOME / "art-cache"
-_gate = Lock()
-_last = 0.0
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-def download(path, limit):
-    global _last
-    with _gate:
-        time.sleep(max(0, _last + 0.7 - time.monotonic()))
-        _last = time.monotonic()
-        request = Request("https://www.mtgpics.com/" + path,
-            headers={"User-Agent":"ProxyshopPhotoCraft/0.6 (github.com/RadicalRoc/Proxyshop)"})
-        with build_opener(NoRedirect()).open(request,timeout=7) as reply:
-            data = reply.read(limit+1)
-    if not data or len(data)>limit:
-        raise ValueError("Bildquelle zu groß oder leer")
-    return data
-
-
-def normalized(value):
-    return re.sub("[^a-z0-9]", "", unicodedata.normalize("NFKD",value).lower())
-
-
-def picture_paths(page, card):
-    title=re.search(r"<title>(.*?)</title>",page,re.I|re.S)
-    if not title or normalized(html.unescape(re.split(r"\s+-\s+mtgpics",title[1],flags=re.I)[0]))!=normalized(card["name"]):
-        return []
-    artist=normalized(card.get("artist") or "")
-    if not artist or artist not in normalized(html.unescape(re.sub("<[^>]+>"," ",page))):
-        return []
-    keys=re.findall(r"""pics/art_th/([a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp))(?=[\s'">])""",page,re.I)
-    return list(dict.fromkeys("pics/art/"+key for key in keys))[:2]
 
 
 def rgb(file):
@@ -126,77 +90,148 @@ def identity(card):
     return None
 
 
-def store_result(path, image):
-    path.parent.mkdir(exist_ok=True,parents=True)
-    with NamedTemporaryFile(dir=path.parent,delete=False) as handle:
-        temp=Path(handle.name)
+# Reviewed promotional images with extra website banners, logos, or a branded footer.
+# Ignore the entire file. Do not edit the contributor's artwork or remove marks.
+EXCLUDED_URLS = {
+    PICS + "pics/art/spm/138_1.jpg",
+    PICS + "pics/art/trk/298.jpg",
+    PICS + "pics/art/tmt/089.jpg",
+    PICS + "pics/art/mdd/296.jpg",
+    PICS + "pics/art/rtr/184.jpg",
+    PICS + "pics/art/ivg/017.jpg",
+    PICS + "pics/art/fda/114_1.jpg",
+}
+EXCLUDED_LEGACY = {
+    # Legacy PNGs have no URL. These keys refer to the first three images above.
+    "f19d9f15450b0d692a8aa8841f5ba57e18c77ef0100d68deec9216a438d2a5c2",
+    "4683023380c7564dacfa17d47a3d4e0ffeca6c3c52d7dd52b6207e92b69ab677",
+    "b4a14632fcf9bced8e594ef118b3c88b635739c962f46e6488b7655e7f6d6c47",
+}
+IMAGE_ERRORS = (OSError, ValueError, HTTPException, cv2.error, Image.DecompressionBombError,
+                ImageCms.PyCMSError, SyntaxError)
+
+
+def store_result(path, image=None, source=None, url=None):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
     try:
         if image is not None:
-            image.save(temp,format="PNG",compress_level=2)
-        os.replace(temp,path)
+            info = PngInfo()
+            info.add_text("Provider", source)
+            info.add_text("SourceURL", url)
+            image.save(temp, format="PNG", compress_level=2, pnginfo=info)
+        os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
 
 
-def remote(card,ref,reference_bytes):
-    code,num=identity(card)
-    if not num.isdigit() or not card.get("artist") or not card.get("name"):
-        return None,"keine eindeutige Kennung"
-    key=hashlib.sha256(reference_bytes+repr((code,num,card["artist"],card["name"])).encode()).hexdigest()
-    cached=CACHE/(key+".png")
-    miss=cached.with_suffix(".miss")
+def remote(card, ref, reference_bytes):
+    ident = identity(card)
+    if not ident or not card.get("artist") or not card.get("name"):
+        return None, "keine eindeutige Kennung"
+    old_key = hashlib.sha256(reference_bytes + repr((*ident, card["artist"], card["name"])).encode()).hexdigest()
+    # Previous positive matches are usable. A previous miss only covered one source.
+    legacy = CACHE / (old_key + ".png")
+    if old_key not in EXCLUDED_LEGACY and legacy.is_file():
+        try:
+            return rgb(legacy), "MTGPics"
+        except IMAGE_ERRORS:
+            pass
+    context = old_key, card.get("illustration_id"), card.get("_side", 0), ref.size
+    key = hashlib.sha256(repr(context).encode()).hexdigest()
+    cached = CACHE / "v2" / (key + ".png")
+    miss = cached.with_suffix(".miss")
     if cached.is_file():
         try:
-            return rgb(cached),"MTGPics"
-        except (ValueError,OSError):
+            img = rgb(cached)
+            if img.info.get("Provider") and img.info.get("SourceURL") not in EXCLUDED_URLS:
+                return img, img.info["Provider"]
+        except IMAGE_ERRORS:
             pass
-    if miss.exists() and time.time()-miss.stat().st_mtime<86400:
-        return None,"kein sicherer Treffer"
-    page=download("card?ref="+code+num.zfill(3),1500000).decode("utf8","replace")
-    best=None
-    for path in picture_paths(page,card):
-        result=align(ref,rgb(io.BytesIO(download(path,20000000))))
-        if result and (not best or result.width>best.width):
-            best=result
-    if best:
-        store_result(cached,best)
-        return best,"MTGPics"
-    store_result(miss,None)
-    return None,"kein sicherer Treffer"
+    if miss.exists() and time.time() - miss.stat().st_mtime < 86400:
+        return None, "kein sicherer Treffer"
+    errors = []
+    best = None
+    score = 0
+    for provider, url in candidates(card, ident, errors):
+        if url in EXCLUDED_URLS:
+            continue
+        try:
+            raw = download(url, 20_000_000)
+            if not raw:
+                continue
+            verified = PORTFOLIOS.get(str(card.get("illustration_id"))) == (provider, url)
+            result = registered_art(ref, rgb(io.BytesIO(raw)), artist_original=verified)
+        except IMAGE_ERRORS:
+            errors.append(provider)
+            continue
+        if result is None:
+            continue
+        image, coverage = result
+        # Prefer coverage in a close race. Do not churn providers over rounding noise.
+        value = image.width * coverage ** .5
+        if value > score * 1.01:
+            source = provider
+            if coverage < .995:
+                source += f" · Teilmotiv {coverage:.0%}"
+            best, score, chosen = image, value, url
+    if best is not None:
+        best.info.update(Provider=source, SourceURL=chosen)
+        try:
+            store_result(cached, best, source, chosen)
+        except OSError:
+            pass
+        return best, source
+    if errors:
+        return None, "Suche unvollständig"
+    store_result(miss)
+    return None, "kein sicherer Treffer"
 
 
 def select(card, online=True, extracted=None):
-    url=card.get("image_uris",{}).get("art_crop")
+    urls = card.get("image_uris") or {}
+    url = urls.get("art_crop")
     if not url and not extracted:
         raise ValueError("Für diese Ausgabe wird eine eigene Illustration benötigt.")
-    data=extracted.read_bytes() if extracted else fetch(url,"jpg",30*86400)
-    ref=rgb(io.BytesIO(data))
-    best=ref
-    source="Scryfall"
-    ident=identity(card)
+    data = extracted.read_bytes() if extracted else fetch(url, "jpg", 30 * 86400)
+    ref = rgb(io.BytesIO(data))
+    source = "Rahmenausschnitt" if extracted else "Scryfall"
+    ident = identity(card)
     if not ident:
-        return best,source
-    code,num=ident
-    for suffix in (".png",".jpg",".jpeg",".webp",".tif",".tiff"):
-        path=LIBRARY/(code+"-"+num+("-back" if card.get("_side") else "")+suffix)
+        return ref, source
+    code, num = ident
+    best = ref
+    for suffix in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"):
+        path = LIBRARY / (code + "-" + num + ("-back" if card.get("_side") else "") + suffix)
         if path.is_file():
             try:
-                local=align(ref,rgb(path))
-                if local and local.width>best.width:
-                    best,source=local,"Lokal"
-            except (OSError,ValueError,cv2.error,Image.DecompressionBombError,ImageCms.PyCMSError):
+                local = align(ref, rgb(path))
+                if local and local.width > best.width:
+                    best, source = local, "Lokal"
+            except IMAGE_ERRORS:
                 continue
     if online:
+        if not extracted and urls.get("png") and best is ref:
+            try:
+                scan = rgb(io.BytesIO(fetch(urls["png"], "png", 30 * 86400)))
+                patch = png_crop(ref, scan)
+                if patch is not None:
+                    best = ref = patch
+                    source = "Scryfall PNG"
+            except IMAGE_ERRORS:
+                pass
         try:
-            found,reason=remote(card,ref,data)
-            if found and found.width>best.width:
-                best,source=found,"MTGPics"
-            elif not found and best is ref:
-                source+=" · "+reason
-        except (OSError,ValueError,cv2.error,Image.DecompressionBombError,ImageCms.PyCMSError):
+            found, reason = remote(card, ref, data)
+            if found and found.width > best.width:
+                best, source = found, reason
+            elif not found and best is ref and reason == "Suche unvollständig":
+                source += " · " + reason
+        except IMAGE_ERRORS:
             if best is ref:
-                source+=" · MTGPics nicht verfügbar"
-    return best,source
+                source += " · Suche unvollständig"
+    return best, source
+
 
 def native_ppi(size, frame=(2552,1856)):
     return round(1200*min(p/(edge+8) for p,edge in zip(size,frame)))

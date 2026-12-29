@@ -1,4 +1,19 @@
-# Proxyshop für PhotoCraft 0.6.0
+# Proxyshop für PhotoCraft 0.6.1
+
+## Bildsuche und Druckqualität
+
+Unter **Druckbögen → Bildqualität** prüft ProxyCraft beide Seiten einer Wendekarte einzeln. **Zusätzliche Bildquellen prüfen** schaltet die Onlinesuche ein oder aus. Im Einzelkartenfenster heißt derselbe Schalter **Bildsuche**. Die Auswahl der Edition, Sprache und Kartenseite bleibt erhalten.
+
+1. Als Referenz dient das Motiv der gewählten Druckversion. Bei gleichem Ausschnitt bevorzugt ProxyCraft die PNG-Datei von [Scryfall](https://scryfall.com/) gegenüber dem komprimierten JPEG. Bei Sonderrahmen kann das Bild direkt aus der Kartenansicht stammen.
+2. Die Suche vergleicht größere Illustrationen von [MTGPics](https://www.mtgpics.com/), [Art of MTG](https://www.artofmtg.com/), [Original Magic Art](https://www.originalmagicart.store/) und ausgewählten Künstlerportfolios wie [Raoul Vitale](https://www.raoulvitaleart.com/commercialetc/). Die App prüft die Künstlerangabe, Bildmerkmale, Farben und den Bildausschnitt. Bei unsicherer Übereinstimmung bleibt die Referenz erhalten.
+3. **Teil** bedeutet, dass die größere Illustration nur einen Teil des gedruckten Motivs abdeckt. Die Prozentzahl gibt den Flächenanteil an. Die App übernimmt die fehlenden Ränder aus der Referenz derselben Kartenseite. Die Pixelmaße beschreiben das zusammengesetzte Bild.
+4. **Hoch** ab 600 ppi und **Mittel** ab 400 ppi sind Schätzungen für das Standardbildfenster vor der KI-Skalierung. Der Wechsel von JPEG zu PNG allein erhöht die Auflösung nicht. Der Wert von 2400 ppi im Druckdialog betrifft die fertig gesetzte Karte. Das Auftragsprotokoll führt **Bildquelle** und **Skalierung** getrennt auf.
+
+**Lokale Motive …** öffnet den Ordner `%LOCALAPPDATA%\ProxyshopPhotoCraft\Artworks`. Dateien nach Setcode und Sammlernummer benennen, etwa `znr-264.png` für die Vorderseite und `znr-264-back.png` für die Rückseite. Die lokale Suche unterstützt PNG, JPEG, WebP und TIFF. Eine ausdrücklich gewählte eigene Illustration hat Vorrang.
+
+Die Bildsuche lädt keine lokalen Bilder oder Decklisten hoch. Sie ruft öffentliche Kartenkennungen und für die Galerien zuvor bei Scryfall geprüfte Kartentitel ab. Erfolgreiche Treffer speichert sie lokal. Nach einer vollständigen Suche ohne Treffer prüft die App dieselbe Ausgabe nach 24 Stunden erneut. Bei einem Verbindungsfehler bleibt die Suche wiederholbar. `--no-art-search` und der ältere Schalter `--no-mtgpics` deaktivieren die zusätzlichen Onlinequellen. Die Basisdaten und Referenzbilder können weiterhin Scryfall benötigen.
+
+## Titel und Sonderrahmen
 
 Bei Doctor Doom, King of Latveria (PMEI 2026-26) verdeckt die Kapuze auch im Einzelkarten- und A4-PDF die entsprechenden Buchstaben. Der Name bleibt als vollständiger Text auswählbar.
 
@@ -122,7 +137,7 @@ Für fehlende oder komplexe Rahmen verwendet **Originalbild** das Bild der ausge
 ```powershell
 python photocraft.py --name "Arcane Signet" --out out/signet.png --dpi 2400 --upscale auto
 python photocraft.py --card photocraft_demo.json --art src/img/test.jpg --out out/demo.png --png-only
-python -m unittest -v test_photocraft
+python -m unittest -v test_photocraft test_photocraft_pdf test_photocraft_batch test_photocraft_wrap test_photocraft_quality
 ```
 
 Der Quellcode steht unter der [MPL 2.0](LICENSE.md). Für Drittinhalte gelten die jeweiligen Bedingungen.

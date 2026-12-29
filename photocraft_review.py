@@ -13,6 +13,7 @@ from photocraft_fullart import reconstruct,footer
 from photocraft_engine import styled_rules
 from photocraft_special import rebuild
 from photocraft_quality import LIBRARY,select,auto_needed,native_ppi,printer_transform
+from photocraft_sources import PROVIDERS
 
 
 def inspect_face(entry,opt):
@@ -45,11 +46,14 @@ def inspect_face(entry,opt):
         else:
             img,source=select(card,opt.online,extracted)
             size=img.size
-            source=source.replace("Scryfall","Rahmenausschnitt") if extracted else source
         ai=opt.upscale
         if ai=="auto":
             ai="2x" if auto_needed(size,opt.dpi) and size[0]*size[1]*16<=85000000 else "off"
-        rating="Hoch" if native_ppi(size)>=600 else "Mittel" if native_ppi(size)>=400 else "Klein"
+        # A composite includes parts of the lower-resolution reference.
+        if " · Teilmotiv " in source:
+            rating = "Teil"
+        else:
+            rating="Hoch" if native_ppi(size)>=600 else "Mittel" if native_ppi(size)>=400 else "Klein"
         return (rating,label,source,f"{size[0]} × {size[1]}",{"off":"–","2x":"2×","4x":"4×"}[ai],layout)
 
 
@@ -77,9 +81,9 @@ def quality_window(parent):
         LIBRARY.mkdir(parents=True,exist_ok=True)
         os.startfile(LIBRARY)
     button(controls,"Lokale Motive …",open_library).pack(side="right")
-    for title,var in [("MTGPics automatisch prüfen",parent.app.online),("Nur Illustration nachschärfen",parent.app.sharpen)]:
+    for title,var in [("Zusätzliche Bildquellen prüfen",parent.app.online),("Nur Illustration nachschärfen",parent.app.sharpen)]:
         tk.Checkbutton(controls,text=title,variable=var,bg="white",fg=INK,command=lambda:restart()).pack(side="left",padx=4)
-    text(row(),"Nur Set und Nummer gehen an MTGPics. Lokale Motive z. B. als msh-232.png oder znr-264-back.jpg ablegen.",9,fg=TEAL).pack(anchor="w")
+    text(row(),"Online werden öffentliche Karten-IDs und Kartentitel abgefragt. Lokale Bilder bleiben auf diesem PC.",9,fg=TEAL).pack(anchor="w")
     setting=row("#eef4f3")
     profile=text(setting,"",9,True,TEAL)
     def update():
@@ -107,10 +111,10 @@ def quality_window(parent):
     note=text(state,"",10,True,TEAL)
     button(state,"Erneut prüfen",lambda:restart()).pack(side="right")
     note.pack(side="left")
-    text(row(),"Vorprüfung vor KI-Skalierung · Hoch ab ca. 600 ppi, Mittel ab 400 ppi im Standardfenster. Symbole können Rasterbilder bleiben.",9).pack(anchor="w")
+    text(row(),"Vor KI-Skalierung im Standardfenster · Hoch ab 600 ppi, Mittel ab 400 ppi. Bei Teilmotiven stammen die Ränder aus der Druckvorlage.",9).pack(anchor="w")
     area=tk.Frame(win,bg="white",padx=16,pady=8)
     area.pack(fill="both",expand=True)
-    titles=["Nr.","Quelle","Karte und Edition","Bildquelle","Pixel","KI","Geplanter Satz"]
+    titles=["Nr.","Qualität","Karte und Edition","Bildquelle","Pixel","KI","Geplanter Satz"]
     table=ttk.Treeview(area,columns=titles,show="headings",selectmode="browse")
     scroll=ttk.Scrollbar(area,orient="vertical",command=table.yview)
     table.configure(yscrollcommand=scroll.set)
@@ -119,7 +123,7 @@ def quality_window(parent):
     for title,width in zip(titles,[45,78,300,245,105,43,145]):
         table.heading(title,text=title,anchor="w")
         table.column(title,width=width,minwidth=38,stretch=title in ("Karte und Edition","Bildquelle"),anchor="w")
-    for level,color in [("Hoch",TEAL),("Mittel","#805906"),("Klein","#99491f"),("Prüfen","#ad2c28")]:
+    for level,color in [("Hoch",TEAL),("Teil","#275b85"),("Mittel","#805906"),("Klein","#99491f"),("Prüfen","#ad2c28")]:
         table.tag_configure(level,foreground=color)
     indexes={}
     def jump(event):
@@ -139,11 +143,11 @@ def quality_window(parent):
         table.delete(*table.get_children())
         indexes.clear()
         opt=parent.options()
-        counts={"Hoch":0,"Klein":0,"Prüfen":0,"MTGPics":0}
+        counts={"Hoch":0,"Klein":0,"Teil":0,"Prüfen":0,"Online":0}
         def step(i=0,side=0):
             if current!=version:return
             if i>=len(parent.paths):
-                note.configure(text=f"{len(indexes)} Seiten geprüft   ·   {counts['MTGPics']} MTGPics   ·   {counts['Hoch']} hoch   ·   {counts['Klein']} klein   ·   {counts['Prüfen']} offen")
+                note.configure(text=f"{len(indexes)} Seiten   ·   {counts['Online']} größere Motive, davon {counts['Teil']} teilweise   ·   {counts['Hoch']} hoch   ·   {counts['Klein']} klein   ·   {counts['Prüfen']} offen")
                 return
             entry=parent.choices.get(i) or parent.entries.get(i)
             if not entry and i not in parent.errors:
@@ -153,7 +157,7 @@ def quality_window(parent):
             duplex=opt.duplex and modal(entry)
             if duplex:entry=paired_face(entry,side)
             task=parent.app.pool.submit(inspect_face,entry,opt) if entry else None
-            note.configure(text=f"Prüfe Bildquelle   ·   {i+1} / {len(parent.paths)}   ·   {counts['MTGPics']} bessere Motive von MTGPics")
+            note.configure(text=f"Prüfe Bildquelle   ·   {i+1} / {len(parent.paths)}   ·   {counts['Online']} größere Online-Motive")
             def poll():
                 if current!=version:return
                 if task and not task.done():
@@ -166,7 +170,8 @@ def quality_window(parent):
                     values=("Prüfen",parent.paths[i].stem,str(exc)[:65],"–","–","Edition prüfen")
                 level=values[0]
                 if level in counts:counts[level]+=1
-                if values[2]=="MTGPics":counts["MTGPics"]+=1
+                if values[2].split(" · ", 1)[0] in PROVIDERS:
+                    counts["Online"] += 1
                 number=f"{i+1}"+(("b" if side else "a") if duplex else "")
                 key=table.insert("","end",values=(number,*values),tags=(level,))
                 indexes[key]=i

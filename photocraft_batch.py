@@ -721,7 +721,7 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
             f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern"
             + (" · Immer alle neu rendern" if opt.mode == "force" else "")
             + (f" · Drucker-ICC {opt.profile.name}" if opt.profile else "")
-            + (" · MTGPics an" if opt.online else " · MTGPics aus")
+            + (" · Zusätzliche Bildquellen an" if opt.online else " · Zusätzliche Bildquellen aus")
             + (" · Feinschärfung an" if opt.sharpen else " · Feinschärfung aus"),
             file=log,
         )

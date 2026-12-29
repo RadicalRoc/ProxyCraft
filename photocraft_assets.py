@@ -91,8 +91,6 @@ def artwork(card, art, dest, mode, dpi, progress, *, online=True, extracted=None
     if not art:
         progress("Illustration und Ausschnitt prüfen …")
         image,source=select(card,online,extracted)
-        if extracted and source.startswith("Scryfall"):
-            source="Rahmenausschnitt"+source[len("Scryfall"):]
         progress(source_line(image.size,source))
         art=dest/"artwork.png"
         image.save(art,compress_level=2)
