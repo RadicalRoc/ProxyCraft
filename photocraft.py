@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.5.4. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.5.5. German desktop and command line."""
 
 import argparse
 import io
@@ -52,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("ProxyCraft  /  Einzelkarte  0.5.4")
+        root.title("ProxyCraft  /  Einzelkarte  0.5.5")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -130,7 +130,7 @@ class Studio:
 
         head = row()
         caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.5.4", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.5.5", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -638,13 +638,15 @@ class Studio:
             self.show(im)
 
 
-def gui(template, folder, source=None, selection=None):
+def gui(template, folder, source=None, selection=None, render_all=False):
     root = tk.Tk()
     from photocraft_batch_ui import BatchWindow
 
     app = Studio(root, folder, template)
     if template is None:
-        app.workspace = BatchWindow(app, startup=True, source=source, selection=selection)
+        app.workspace = BatchWindow(
+            app, startup=True, source=source, selection=selection, render_all=render_all
+        )
     root.mainloop()
 
 
@@ -653,6 +655,9 @@ def main():
     parser.add_argument("--template", type=Path)
     parser.add_argument("--folder", type=Path, default=ROOT / "out")
     parser.add_argument("--source", type=Path, help="Kartenordner im A4-Fenster")
+    parser.add_argument(
+        "--render-all", action="store_true", help="Immer alle Karten im A4-Fenster neu rendern"
+    )
     parser.add_argument("--selection", type=Path, help="Protokoll für die Editionsauswahl")
     parser.add_argument("--card", type=Path)
     parser.add_argument("--name")
@@ -664,7 +669,7 @@ def main():
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
     if not any((args.card, args.name, args.art, args.out)):
-        gui(args.template, args.folder, args.source, args.selection)
+        gui(args.template, args.folder, args.source, args.selection, args.render_all)
         return
     if not args.out:
         parser.error("--out fehlt")

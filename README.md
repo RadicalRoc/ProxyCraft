@@ -1,4 +1,13 @@
-# Proxyshop für PhotoCraft 0.5.4
+# Proxyshop für PhotoCraft 0.5.5
+
+## Immer alle neu rendern in 0.5.5
+
+Im Fenster **Druckbögen** unter **Rendering** die vierte Option **Immer alle neu rendern** wählen. Optional startet `--render-all` das A4-Fenster direkt in diesem Modus. Die übrigen Modi bleiben verfügbar.
+
+- Bereits gewählte Editionen bleiben erhalten. Auch frühere Direktplatzierungen werden neu gerendert. Einträge ohne Edition aus einem alten Protokoll durchlaufen die Erkennung erneut.
+- Bei mehrfach verwendeten Illustrationen vergleicht die App das Druckbild einschließlich Rahmen, Set-Symbol und Sammlernummer. Bei großen Serien ist der Vergleich begrenzt. Über **offen** lässt sich die nächste unklare Edition auswählen.
+- Die App prüft alle Plätze vor dem Rendern. Ohne eindeutige Ausgabe ist eine Auswahl nötig, auch für einzelne PDFs und Projekte ohne Editionskennung. Für eine unveränderte Übernahme bearbeiteter Projekte ist der Modus **Fertige Karten platzieren** vorgesehen.
+- Scheitert eine Karte beim Rendern, bleiben die erfolgreichen Einzeldateien und das Protokoll erhalten. Es entsteht keine unvollständige Druck-PDF. Sonderlayouts und Tokens können auch beim Neurendern gerasterte Schrift enthalten.
 
 ## Kartenschriften in 0.5.4
 

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from zipfile import is_zipfile
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from photocraft_catalog import face, printing, resolve, token_filename, match_token, search
 from photocraft_engine import render, session
@@ -173,6 +173,7 @@ def restore_choices(logfile, paths, cancel, opt=None):
 
     indexes = {p: i for i, p in enumerate(paths)}
     wanted = {}
+    recheck = False
     direct = set()
     restored = {}
     failed = []
@@ -186,9 +187,12 @@ def restore_choices(logfile, paths, cancel, opt=None):
         parts = row.get("Ausgabe", "").split(" ", 3)
         if len(parts) == 4 and "Platz" in row:
             wanted[p] = (tuple(parts[:3]), parts[3])
-            if row.get("Direkt") == "ja":
+            if row.get("Direkt") == "ja" and not (opt and opt.mode == "force"):
                 direct.add(p)
         elif "Prüfen" in row or row.get("Verfahren") in ("Fertige Karte", "Original beibehalten"):
+            if opt and opt.mode == "force":
+                recheck = True
+                continue
             try:
                 options = (
                     replace(opt, mode="auto")
@@ -198,7 +202,7 @@ def restore_choices(logfile, paths, cancel, opt=None):
                 restored[indexes[p]] = plan(p, options)
             except (OSError, ValueError):
                 failed.append(p.name)
-    if not wanted and not restored:
+    if not wanted and not restored and not recheck:
         raise ValueError(
             "Keine passenden Eingabedateien. Zuerst den ursprünglichen Kartenordner wählen."
         )
@@ -239,6 +243,79 @@ def restore_choices(logfile, paths, cancel, opt=None):
         except Exception:
             failed.append(p.name)
     return restored, failed
+
+
+def match_print(path, candidates, side=0, limit=40):
+    """Compare the complete face and the regions that distinguish similar printings."""
+    import io
+    from photocraft_catalog import fetch, np
+
+    if not candidates:
+        return None
+    # In very large series, check one gallery page and every related reprint
+    # of those illustrations. A weak or inconclusive match stays unresolved.
+    large = len(candidates) > limit
+    if large:
+        arts = {face(c, side).get("illustration_id") for c in candidates[:8]} - {None}
+        candidates = [c for c in candidates if face(c, side).get("illustration_id") in arts]
+        if not candidates or len(candidates) > limit:
+            return None
+
+    def thumbnail(source):
+        with Image.open(source) as image:
+            image.draft("RGB", (976, 1360))
+            image = ImageOps.exif_transpose(image)
+            if abs(image.width / image.height - 3264 / 4440) < 0.005:
+                dx, dy = round(image.width * 144 / 3264), round(image.height * 144 / 4440)
+                image = image.crop((dx, dy, image.width - dx, image.height - dy))
+            return np.asarray(image.convert("RGB").resize((488, 680)), dtype=np.int16)[6:-6, 6:-6]
+
+    try:
+        sample = thumbnail(path)
+        matches = []
+        for c in candidates:
+            url = face(c, side)["image_uris"]["normal"]
+            ref = thumbnail(io.BytesIO(fetch(url, "jpg", 30 * 86400)))
+            diff = np.abs(sample - ref)
+            if diff.mean() <= 14:
+                # The set icon and collector line distinguish many reprints.
+                matches.append(
+                    (c, ref, diff.mean(), diff[380:440, 395:].mean(), diff[608:, :160].mean())
+                )
+    except (ValueError, OSError, KeyError, IndexError):
+        return None
+    for card, ref, score, symbol, footer in matches:
+        if large and (score > 5 or symbol > 8 or footer > 8):
+            continue
+        if score > 10 or symbol > 17 or footer > 17:
+            continue
+        for _, other, *_rest in matches:
+            if other is ref:
+                continue
+            mask = np.max(np.abs(ref - other), axis=2) > 70
+            if mask.sum() < 32:
+                break
+            mine = np.abs(sample[mask] - ref[mask]).mean()
+            theirs = np.abs(sample[mask] - other[mask]).mean()
+            if mine > 35 or theirs - mine < 35:
+                break
+        else:
+            return card
+    return None
+
+
+def match_named_file(path, lang):
+    """Use only numbered card labels known to the local catalogue."""
+    from photocraft_catalog import INDEX, index
+
+    label = re.fullmatch(r"\d+\s*[-–]\s*(.+)", path.stem)
+    if not label or not INDEX.is_file():
+        return None
+    name = label[1].strip()
+    if name not in index()["names"]:
+        return None
+    cards = search(name, lang)
+    return match_print(path, cards)
 
 
 def match_modal_print(path, cards, side):
@@ -336,7 +413,14 @@ def detect_pair(p, opt):
 
 def plan(p, opt):
     ext = p.suffix.lower()
-    if ext in (".pdf", ".pcraft"):
+    document = ext in (".pdf", ".pcraft")
+    force = opt.mode == "force"
+    if document and force and not EXPORTED.fullmatch(p.stem):
+        tag = re.search(r"\[([a-zA-Z0-9]{2,8})\]\s*\{([\w★+-]+)\}", p.stem)
+        if tag:
+            return Entry(p, printing(*tag.groups(), opt.lang), reason="Ausgabe aus dem Dateinamen")
+        return Entry(p, reason="Ausgabe wählen · Projekt oder PDF")
+    if document and not force:
         if (
             opt.mode != "ready"
             and opt.duplex
@@ -354,15 +438,16 @@ def plan(p, opt):
             raise ValueError("Keine einzelne Karte im Scryfall-Format.")
         reason = "Kartendaten"
     else:
-        with Image.open(p) as im:
-            w, h = im.size
-            if im.getexif().get(274) in (5, 6, 7, 8):
-                w, h = h, w
-            try:
-                geometry(w, h)
-                ready = True
-            except ValueError:
-                ready = False
+        ready = True
+        if not document:
+            with Image.open(p) as im:
+                w, h = im.size
+                if im.getexif().get(274) in (5, 6, 7, 8):
+                    w, h = h, w
+                try:
+                    geometry(w, h)
+                except ValueError:
+                    ready = False
         if opt.mode == "ready" or (opt.mode == "auto" and ready):
             if not ready:
                 raise ValueError("Keine fertige Karte im Format 63 × 88 mm.")
@@ -393,12 +478,31 @@ def plan(p, opt):
         else:
             try:
                 cards, side, reason = resolve("", p, opt.lang)
-            except (ValueError, OSError):
+            except (ValueError, OSError) as exc:
+                if force:
+                    if ready and isinstance(exc, ValueError):
+                        matched = match_named_file(p, opt.lang)
+                        if matched:
+                            return Entry(p, matched, reason="Druckbild abgeglichen")
+                    return Entry(p, reason=f"Ausgabe wählen · {exc}")
                 if ready and opt.keep_unmatched:
                     return Entry(p, reason="Original beibehalten")
                 raise
+            if force and ready and reason.startswith(("Gleiches Artwork", "Nur Namenssuche")):
+                candidates = cards
+                if reason.startswith("Gleiches Artwork"):
+                    art_id = face(cards[0], side).get("illustration_id")
+                    candidates = [
+                        c
+                        for c in cards
+                        if art_id and face(c, side).get("illustration_id") == art_id
+                    ]
+                matched = match_print(p, candidates, side)
+                if matched:
+                    return Entry(p, matched, side, reason="Druckbild abgeglichen")
             if (
-                ready
+                not force
+                and ready
                 and opt.duplex
                 and cards[0].get("layout") == "modal_dfc"
                 and reason.startswith("Gleiches Artwork")
@@ -412,6 +516,8 @@ def plan(p, opt):
                 "Eindeutiger Druck",
                 "Druckbild abgeglichen",
             ):
+                if force:
+                    return Entry(p, reason=f"Ausgabe wählen · {reason}")
                 if ready and opt.keep_unmatched:
                     if opt.duplex and cards[0].get("layout") == "modal_dfc":
                         return Entry(p, reason="MDFC · Ausgabe prüfen")
@@ -432,6 +538,8 @@ def plan(p, opt):
 
 
 def prepare(entry, index, out, opt, progress, record, check, parts):
+    if opt.mode == "force" and (not entry.card or entry.direct):
+        raise ValueError("Immer alle neu rendern benötigt eine Edition.")
     if not entry.card or entry.direct:
         source = export_ready(entry.path, index, out, progress, record, parts)
         if entry.direct and entry.card:
@@ -532,9 +640,41 @@ def add_pair(fronts, backs, entry, index, out, opt, progress, record, check):
     )
 
 
+class EditionsRequired(ValueError):
+    def __init__(self, entries):
+        self.entries = entries
+        self.missing = [i for i, e in enumerate(entries) if not e.card]
+        super().__init__(f"Offene Editionen · {len(self.missing)}")
+
+
+def force_entries(paths, opt, notify, check):
+    """Resolve the whole job before creating any files, including old direct choices."""
+    entries = []
+    for i, item in enumerate(paths):
+        check()
+        if isinstance(item, Entry) and item.card:
+            entry = replace(
+                item, direct=False, reason="Edition übernommen" if item.direct else item.reason
+            )
+        elif isinstance(item, Entry) and item.reason.startswith("Ausgabe wählen"):
+            entry = item
+        else:
+            notify(i, "Edition prüfen …")
+            path = item.path if isinstance(item, Entry) else Path(item)
+            try:
+                entry = plan(path, opt)
+            except (OSError, ValueError, KeyError, IndexError) as exc:
+                entry = Entry(path, reason=f"Ausgabe wählen · {exc}")
+        entries.append(entry)
+    check()
+    if any(not entry.card for entry in entries):
+        raise EditionsRequired(entries)
+    return entries
+
+
 def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
     """notify(index, message) is called from the worker. Index -1 means the PDF phase."""
-    if opt.mode not in {"auto", "ready", "render"} or not paths:
+    if opt.mode not in {"auto", "ready", "render", "force"} or not paths:
         raise ValueError("Modus und Eingabeordner prüfen.")
     cancel = cancel or Event()
 
@@ -542,12 +682,15 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
         if cancel.is_set():
             raise Stopped()
 
+    if opt.mode == "force":
+        paths = force_entries(paths, opt, notify, check)
     job = Result(destination(target), [], [])
     out = job.folder / "Karten"
     out.mkdir()
     with (job.folder / "Protokoll.txt").open("w", encoding="utf-8-sig") as log:
         print(
-            f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern",
+            f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern"
+            + (" · Immer alle neu rendern" if opt.mode == "force" else ""),
             file=log,
         )
         try:
@@ -619,6 +762,9 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None):
                         flush=True,
                     )
                 check()
+                if opt.mode == "force" and job.count != len(paths):
+                    print("Keine Druck-PDF erstellt. Fehlgeschlagene Karten prüfen.", file=log)
+                    return job
                 count = len(sheet.items)
                 step = SLOTS if opt.split else max(1, count)
                 for start in range(0, count, step):

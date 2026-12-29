@@ -9,6 +9,7 @@ import subprocess
 import tkinter as tk
 from pathlib import Path
 from threading import Event
+from dataclasses import replace
 from tkinter import filedialog, messagebox, ttk
 from zipfile import ZipFile
 
@@ -25,8 +26,15 @@ from photocraft_catalog import (
     token_query,
 )
 from photocraft_sheets import cuts, slot, reverse_slot, DUPLEX_GAP, inner_ticks
-from photocraft_batch import modal, paired_face
+from photocraft_batch import modal, paired_face, EditionsRequired
 from photocraft_assets import UPSCALE_MODES
+
+MODES = {
+    "auto": "Automatik",
+    "ready": "Fertige Karten platzieren",
+    "render": "Karten neu rendern",
+    "force": "Immer alle neu rendern",
+}
 
 INK = "#142537"
 TEAL = "#126f66"
@@ -127,7 +135,7 @@ class Editions:
         self.name.bind("<Return>", lambda _: self.find())
         button(top, "Suchen", self.find, True).pack(side="left", padx=5)
         button(top, "Zurücksetzen", lambda: self.choose(None)).pack(side="right")
-        if self.original.suffix.lower() != ".json":
+        if self.original.suffix.lower() != ".json" and not parent.force:
             button(top, "Direkt", self.direct).pack(side="right", padx=4)
         self.status = text(w, "", 9, fg=TEAL, wraplength=790)
         self.status.pack(fill="x", pady=4)
@@ -304,7 +312,7 @@ class Editions:
 
 
 class BatchWindow:
-    def __init__(self, app, startup=False, source=None, selection=None):
+    def __init__(self, app, startup=False, source=None, selection=None, render_all=False):
         self.app = app
         self.lang = app.lang.get()
         self.source = source or app.folder
@@ -327,7 +335,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.5.4")
+        win.title("ProxyCraft   ·   Druckbögen   /   0.5.5")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -342,7 +350,8 @@ class BatchWindow:
         button(header, "Einzelkarte  ↗", self.single).pack(side="right")
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
-        text(header, "PhotoCraft    0.5.4", 9, False, "#aac8cf").pack(side="right", padx=18)
+        self.review_button = button(header, "Offene Editionen", self.review, True)
+        text(header, "PhotoCraft    0.5.5", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)
@@ -502,10 +511,10 @@ class BatchWindow:
             ttk.Combobox(
                 row(right),
                 state="readonly",
-                values=["Automatik", "Fertige Karten platzieren", "Karten neu rendern"],
+                values=list(MODES.values()),
             )
         )
-        self.mode.current(0)
+        self.mode.set(MODES["force" if render_all else "auto"])
         self.mode.bind("<<ComboboxSelected>>", lambda _: self.refresh(keep=True))
         r = row(right)
         text(r, "Auflösung", 10, True).pack(side="left")
@@ -563,10 +572,43 @@ class BatchWindow:
             else:
                 self.table.detach(str(i))
 
+    @property
+    def force(self):
+        return self.mode.get() == MODES["force"]
+
+    def unresolved(self):
+        return [
+            i
+            for i in range(len(self.paths))
+            if (e := self.choices.get(i) or self.entries.get(i)) and not e.card
+        ]
+
+    def update_review(self):
+        count = len(self.unresolved()) if self.force else 0
+        if count:
+            self.review_button.configure(
+                text=f"{count} offen  ›", state="disabled" if self.busy else "normal"
+            )
+            if not self.review_button.winfo_manager():
+                self.review_button.pack(side="right", padx=4)
+        else:
+            self.review_button.pack_forget()
+
+    def review(self):
+        missing = self.unresolved()
+        if self.busy or not self.force or not missing:
+            return
+        i = missing[0]
+        self.filter.set("")
+        self.table.selection_set(str(i))
+        self.table.see(str(i))
+        self.go_to(i)
+        self.edit(i)
+
     def options(self):
         a = self.app
         return Options(
-            ("auto", "ready", "render")[self.mode.current()],
+            tuple(MODES)[self.mode.current()],
             self.recursive.get(),
             self.gap.get(),
             self.vinyl.get(),
@@ -577,7 +619,7 @@ class BatchWindow:
             self.layered.get(),
             a.templates,
             a.bleed.get(),
-            keep_unmatched=True,
+            keep_unmatched=not self.force,
             duplex=self.duplex.get(),
         )
 
@@ -648,7 +690,7 @@ class BatchWindow:
             return
         try:
             files = (
-                scan(self.source, self.recursive.get(), rerender=self.mode.current() == 2)
+                scan(self.source, self.recursive.get(), rerender=self.mode.current() >= 2)
                 if self.source.is_dir()
                 else []
             )
@@ -656,6 +698,12 @@ class BatchWindow:
             messagebox.showerror("Ordner", str(exc), parent=self.win)
             return
         prev = {v.path: v for v in self.choices.values()}
+        if self.force:
+            prev = {
+                p: replace(e, direct=False, reason="Edition übernommen") if e.direct else e
+                for p, e in prev.items()
+                if e.card
+            }
         self.paths = files
         self.choices = {i: prev[p] for i, p in enumerate(files) if p in prev}
         self.job = None
@@ -679,7 +727,9 @@ class BatchWindow:
             else "Bitte einen Kartenordner auswählen."
         )
         self.detail.configure(
-            text="Vorschau der Vorlagen vor dem Rendern. Doppelklick auf eine Datei öffnet die Editionsauswahl."
+            text="Alle Plätze werden neu gerendert. Offene Editionen vor dem Export wählen. Sonderlayouts können Rastertext behalten."
+            if self.force
+            else "Vorschau der Vorlagen vor dem Rendern. Doppelklick auf eine Datei öffnet die Editionsauswahl."
         )
         self.lock(False)
         self.show(self.page if keep else 0)
@@ -688,6 +738,7 @@ class BatchWindow:
     def lock(self, busy):
         self.busy = busy
         self.app.pending = busy
+        self.update_review()
         for w, state in self.controls:
             w.configure(state="disabled" if busy else state)
         self.start_button.configure(state="disabled" if busy or not self.paths else "normal")
@@ -713,7 +764,9 @@ class BatchWindow:
         if self.table.selection():
             i = int(self.table.selection()[0])
             self.detail.configure(
-                text=self.paths[i].name + "  ·  " + self.table.set(str(i), "state")
+                text=self.paths[i].name
+                + "  ·  "
+                + self.errors.get(i, self.table.set(str(i), "state"))
             )
             self.go_to(i)
 
@@ -811,6 +864,10 @@ class BatchWindow:
 
     def describe(self, i, entry):
         state = code(entry.card) if entry.card else entry.reason
+        if self.force and not entry.card:
+            self.errors[i] = entry.reason
+            state = "Ausgabe wählen"
+        self.update_review()
         if entry.reason == "MDFC · Ausgabe prüfen":
             self.errors[i] = entry.reason
         if modal(entry) and self.duplex.get():
@@ -821,6 +878,7 @@ class BatchWindow:
         )
 
     def go_to(self, i):
+        self.update_review()
         self.regroup()
         if i not in self.pages[self.page][1]:
             self.page = next((n for n, (_, ids) in enumerate(self.pages) if i in ids), 0)
@@ -1043,6 +1101,9 @@ class BatchWindow:
     def start(self):
         if self.busy or not self.paths:
             return
+        if self.force and self.unresolved():
+            self.review()
+            return
         for i, entry in self.entries.items():
             if (
                 self.duplex.get()
@@ -1096,11 +1157,31 @@ class BatchWindow:
                 return
             try:
                 self.job = job = task.result()
-                prefix = "Gestoppt" if job.stopped else "Fertig"
+                prefix = (
+                    "Gestoppt"
+                    if job.stopped
+                    else "Unvollständig"
+                    if job.count < len(files)
+                    else "Fertig"
+                )
                 self.status.configure(
                     text=f"{prefix}   ·   {job.count} Karten   ·   {len(job.records) - job.count} prüfen   ·   {len(job.pdfs)} PDF"
                 )
-                self.detail.configure(text="Details stehen in Protokoll.txt im Ergebnisordner.")
+                self.detail.configure(
+                    text="Keine Druck-PDF erstellt. Fehler im Protokoll prüfen."
+                    if self.force and job.count < len(files)
+                    else "Details stehen in Protokoll.txt im Ergebnisordner."
+                )
+            except EditionsRequired as exc:
+                self.lock(False)
+                self.entries.update(enumerate(exc.entries))
+                for i, e in enumerate(exc.entries):
+                    self.describe(i, e)
+                self.status.configure(text=str(exc))
+                self.review()
+                return
+            except Stopped:
+                self.status.configure(text="Prüfung gestoppt.")
             except Exception as exc:
                 self.status.configure(text="Auftrag fehlgeschlagen")
                 messagebox.showerror("A4-Ausgabe", str(exc), parent=self.win)

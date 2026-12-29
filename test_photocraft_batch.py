@@ -33,6 +33,91 @@ class FolderTests(unittest.TestCase):
         self.card = self.root / "2.png"
         Image.new("RGB", (126, 176), "blue").save(self.card)
 
+    @patch("photocraft_batch.render")
+    @patch("photocraft_batch.resolve")
+    def test_force_resolves_old_direct_and_unassigned_entries(self, resolve, render):
+        card = dict(name="Card", set="abc", collector_number="1", lang="en")
+        resolve.return_value = ([card], 0, "Artwork zugeordnet")
+        render.return_value = [self.card]
+        items = [
+            Entry(self.card, card, direct=True),
+            Entry(self.card, reason="Original beibehalten"),
+            self.card,
+        ]
+        result = run(items, self.root, Options(mode="force", keep_unmatched=True))
+        self.assertEqual((render.call_count, result.count, resolve.call_count), (3, 3, 2))
+        self.assertTrue(
+            all("Direkt" not in r and r["Ausgabe"] == "abc 1 en Card" for r in result.records)
+        )
+
+    @patch("photocraft_batch.render")
+    @patch("photocraft_batch.resolve")
+    def test_force_reviews_whole_job_before_rendering(self, resolve, render):
+        from photocraft_batch import EditionsRequired
+
+        resolve.return_value = ([{}, {}], 0, "Gleiches Artwork in 2 Drucken")
+        items = [
+            Entry(self.card, dict(name="Known")),
+            self.card,
+            self.root / "card.pdf",
+            self.root / "project.pcraft",
+        ]
+        with self.assertRaises(EditionsRequired) as raised:
+            run(items, self.root, Options(mode="force", keep_unmatched=True))
+        self.assertEqual(raised.exception.missing, [1, 2, 3])
+        self.assertFalse(any(self.root.glob("Proxyshop-*")))
+        render.assert_not_called()
+
+    @patch("photocraft_batch.render")
+    def test_force_no_incomplete_sheet_after_error(self, render):
+        render.side_effect = [[self.card], RuntimeError("test error")]
+        item = Entry(self.card, dict(name="Card"))
+        job = run([item, item], self.root, Options(mode="force"))
+        self.assertEqual(job.count, 1)
+        self.assertEqual(job.records[-1]["Prüfen"], "test error")
+        self.assertEqual(job.pdfs, [])
+        self.assertTrue((job.folder / "Protokoll.txt").is_file())
+
+    @patch("photocraft_batch.resolve")
+    @patch("photocraft_catalog.fetch")
+    def test_force_reprints_use_footer_and_reject_identical_images(self, fetch, resolve):
+        from io import BytesIO
+
+        cards = [
+            dict(name="Card", illustration_id="art", image_uris=dict(normal=str(i)))
+            for i in range(2)
+        ]
+        resolve.return_value = (cards, 0, "Gleiches Artwork in 2 Drucken")
+        other = Image.open(self.card).convert("RGB")
+        other.paste("white", (5, 163, 14, 169))
+        buffer = BytesIO()
+        other.save(buffer, "PNG")
+        original = self.card.read_bytes()
+        fetch.side_effect = [buffer.getvalue(), original, original, original]
+        opt = Options(mode="force")
+        self.assertIs(plan(self.card, opt).card, cards[1])
+        self.assertIsNone(plan(self.card, opt).card)
+        self.assertIsNone(plan(self.card, Options(mode="render", keep_unmatched=True)).card)
+
+    @patch("photocraft_batch.printing")
+    def test_force_restore_explicit_only(self, printing):
+        from photocraft_batch import restore_choices
+
+        second = self.root / "3.png"
+        printing.return_value = dict(name="Test")
+        log = self.root / "log.txt"
+        log.write_text(
+            f"Datei = {self.card}   |   Ausgabe = abc 123 en Test   |   Direkt = ja   |   Platz = Bogen 1\nDatei = {second}   |   Verfahren = Original beibehalten\n",
+            "utf8",
+        )
+        with patch("photocraft_catalog.HOME", self.root):
+            entries, failed = restore_choices(
+                log, [self.card, second], Event(), Options(mode="force")
+            )
+        self.assertFalse(failed)
+        self.assertEqual(list(entries), [0])
+        self.assertFalse(entries[0].direct)
+
     def test_scan(self):
         (self.root / "2.pcraft").touch()
         (self.root / "10.PnG").touch()
