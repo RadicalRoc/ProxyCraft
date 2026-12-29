@@ -1,4 +1,4 @@
-"""Proxyshop for PhotoCraft 0.5.5. German desktop and command line."""
+"""Proxyshop for PhotoCraft 0.5.6. German desktop and command line."""
 
 import argparse
 import io
@@ -52,7 +52,7 @@ class Studio:
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title("ProxyCraft  /  Einzelkarte  0.5.5")
+        root.title("ProxyCraft  /  Einzelkarte  0.5.6")
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -130,7 +130,7 @@ class Studio:
 
         head = row()
         caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
-        caption(head, "   /   PhotoCraft   0.5.5", 12, "#57717a").pack(side="left", pady=(6, 0))
+        caption(head, "   /   PhotoCraft   0.5.6", 12, "#57717a").pack(side="left", pady=(6, 0))
         button(head, "JSON öffnen", self.open_json).pack(side="right")
         button(head, "Ordner & A4", self.batch, True).pack(side="right", padx=5)
         caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
@@ -198,7 +198,7 @@ class Studio:
             bd=0,
             command=lambda _: self.update_dpi(),
         )
-        self.dpi.set(1200)
+        self.dpi.set(2400)
         self.dpi.pack(fill="x", pady=3)
         self.widgets.append((self.dpi, "normal"))
         self.update_dpi()
@@ -433,7 +433,13 @@ class Studio:
             return
         live = self.mode.current() == 0 and candidate(c)
         self.chosen.configure(
-            text=path.name if path else "Full Art · Text prüfen" if live else "Originalbild"
+            text=path.name
+            if path
+            else "Full Art · Text prüfen"
+            if live
+            else "Originalbild"
+            if self.mode.current() == 1
+            else "Neusatz prüfen"
         )
         self.title.configure(text="REFERENZ   /   " + c.get("set", "Demo").upper())
         self.description.configure(text=c.get("printed_name", c["name"]))
@@ -444,6 +450,8 @@ class Studio:
                 else "Weiße Schrift wird beim Export geprüft und bei sicherem Treffer neu gesetzt. Bearbeitung im .pcraft-Projekt."
                 if live
                 else "Originalrahmen mit gerasterter Schrift. Eigene Illustration nur bei erkanntem Bildfenster."
+                if self.mode.current() == 1
+                else "Sonderrahmen wird geprüft. Kein Export als fertiges Kartenbild bei fehlendem Neusatz."
             )
         )
         self.image.configure(image="", text="Vorschau wird geladen …")
@@ -482,9 +490,9 @@ class Studio:
         if not self.cards:
             return
         if not self.layout():
-            if self.mode.current() == 0 and candidate(self.current()):
+            if self.mode.current() == 0:
                 messagebox.showinfo(
-                    "Full Art",
+                    "Sonderlayout",
                     "Beim Export mit .pcraft wird die Schrift am Druckbild ausgerichtet. Erkannte Zeilen kannst du danach in PhotoCraft bearbeiten.",
                 )
                 return
@@ -591,7 +599,7 @@ class Studio:
                 if art and (c.get("border_color") == "borderless" or c.get("full_art")):
                     if not messagebox.askyesno(
                         "Originalrahmen",
-                        "Das Motiv reicht bis zum Kartenrand. Die Illustration lässt sich hier nicht getrennt ersetzen. Die gewählte Originalausgabe unverändert exportieren?",
+                        "Das Motiv reicht bis zum Kartenrand. Die Illustration lässt sich hier nicht getrennt ersetzen. Mit dem Motiv der gewählten Edition fortfahren?",
                     ):
                         return
                     art = None
@@ -638,11 +646,13 @@ class Studio:
             self.show(im)
 
 
-def gui(template, folder, source=None, selection=None, render_all=False):
+def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400):
     root = tk.Tk()
     from photocraft_batch_ui import BatchWindow
 
     app = Studio(root, folder, template)
+    app.dpi.set(dpi)
+    app.update_dpi()
     if template is None:
         app.workspace = BatchWindow(
             app, startup=True, source=source, selection=selection, render_all=render_all
@@ -656,20 +666,23 @@ def main():
     parser.add_argument("--folder", type=Path, default=ROOT / "out")
     parser.add_argument("--source", type=Path, help="Kartenordner im A4-Fenster")
     parser.add_argument(
-        "--render-all", action="store_true", help="Immer alle Karten im A4-Fenster neu rendern"
+        "--render-all",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Immer alle Karten im A4-Fenster neu rendern",
     )
     parser.add_argument("--selection", type=Path, help="Protokoll für die Editionsauswahl")
     parser.add_argument("--card", type=Path)
     parser.add_argument("--name")
     parser.add_argument("--art", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--dpi", type=int, default=1200)
+    parser.add_argument("--dpi", type=int, default=2400)
     parser.add_argument("--upscale", choices=tuple(UPSCALE_MODES), default="auto")
     parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
     if not any((args.card, args.name, args.art, args.out)):
-        gui(args.template, args.folder, args.source, args.selection, args.render_all)
+        gui(args.template, args.folder, args.source, args.selection, args.render_all, args.dpi)
         return
     if not args.out:
         parser.error("--out fehlt")

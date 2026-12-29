@@ -312,7 +312,7 @@ class Editions:
 
 
 class BatchWindow:
-    def __init__(self, app, startup=False, source=None, selection=None, render_all=False):
+    def __init__(self, app, startup=False, source=None, selection=None, render_all=True):
         self.app = app
         self.lang = app.lang.get()
         self.source = source or app.folder
@@ -335,7 +335,7 @@ class BatchWindow:
         self.all_rows = []
         self.startup = startup
         self.win = win = tk.Toplevel(app.root, bg=INK)
-        win.title("ProxyCraft   ·   Druckbögen   /   0.5.5")
+        win.title("ProxyCraft   ·   Druckbögen   /   0.5.6")
         win.minsize(1000, 680)
         win.geometry(
             f"{min(1470, win.winfo_screenwidth() - 60)}x{min(970, win.winfo_screenheight() - 96)}"
@@ -351,7 +351,7 @@ class BatchWindow:
         self.jump = button(header, "MDFC", self.jump_sheet)
         self.jump.pack(side="right", padx=8)
         self.review_button = button(header, "Offene Editionen", self.review, True)
-        text(header, "PhotoCraft    0.5.5", 9, False, "#aac8cf").pack(side="right", padx=18)
+        text(header, "PhotoCraft    0.5.6", 9, False, "#aac8cf").pack(side="right", padx=18)
         footer = tk.Frame(win, bg="white", padx=16, pady=10)
         footer.pack(side="bottom", fill="x")
         self.bar = ttk.Progressbar(win)
@@ -727,7 +727,7 @@ class BatchWindow:
             else "Bitte einen Kartenordner auswählen."
         )
         self.detail.configure(
-            text="Alle Plätze werden neu gerendert. Offene Editionen vor dem Export wählen. Sonderlayouts können Rastertext behalten."
+            text="Alle Karten werden neu gesetzt. Offene Editionen vor dem Export wählen. Kein Ersatz durch fertige Kartenbilder."
             if self.force
             else "Vorschau der Vorlagen vor dem Rendern. Doppelklick auf eine Datei öffnet die Editionsauswahl."
         )

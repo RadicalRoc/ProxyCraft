@@ -1,13 +1,16 @@
-# Proxyshop für PhotoCraft 0.5.5
+# Proxyshop für PhotoCraft 0.5.6
 
-## Immer alle neu rendern in 0.5.5
+## Immer alle neu rendern
 
-Im Fenster **Druckbögen** unter **Rendering** die vierte Option **Immer alle neu rendern** wählen. Optional startet `--render-all` das A4-Fenster direkt in diesem Modus. Die übrigen Modi bleiben verfügbar.
+Bei jedem Start sind **2400 ppi** und im Fenster **Druckbögen** unter **Rendering** der Modus **Immer alle neu rendern** vorausgewählt. Für andere Aufträge lassen sich beide Einstellungen ändern. Die Kommandozeile unterstützt auch `--no-render-all` für die bisherige Automatik und `--dpi` für die Auflösung.
+
+- Die Galerie zeigt weiterhin Vorschaubilder. Beim Neusatz wird kein fertiges Kartenbild als Ersatz eingefügt. Kann der Rahmen nicht sicher rekonstruiert werden, erscheint im Protokoll ein Hinweis. Dann eine andere Ausgabe wählen.
+- Bei passenden Token-, Verzauberungs- und Klassenrahmen werden die Textzeilen am Druckbild gemessen und als Textebenen gesetzt. Das Motiv wird separat eingesetzt. Rahmen, Symbole, Trennlinien und Fußzeile können aus der gewählten Edition als Bildbestandteile erhalten bleiben. Das gilt auch für Sonderausgaben wie Perplex (RAV 217). Bei randlosen Karten kann das Motiv mit dem Rahmen verbunden bleiben.
 
 - Bereits gewählte Editionen bleiben erhalten. Auch frühere Direktplatzierungen werden neu gerendert. Einträge ohne Edition aus einem alten Protokoll durchlaufen die Erkennung erneut.
 - Bei mehrfach verwendeten Illustrationen vergleicht die App das Druckbild einschließlich Rahmen, Set-Symbol und Sammlernummer. Bei großen Serien ist der Vergleich begrenzt. Über **offen** lässt sich die nächste unklare Edition auswählen.
 - Die App prüft alle Plätze vor dem Rendern. Ohne eindeutige Ausgabe ist eine Auswahl nötig, auch für einzelne PDFs und Projekte ohne Editionskennung. Für eine unveränderte Übernahme bearbeiteter Projekte ist der Modus **Fertige Karten platzieren** vorgesehen.
-- Scheitert eine Karte beim Rendern, bleiben die erfolgreichen Einzeldateien und das Protokoll erhalten. Es entsteht keine unvollständige Druck-PDF. Sonderlayouts und Tokens können auch beim Neurendern gerasterte Schrift enthalten.
+- Scheitert eine Karte beim Rendern, bleiben die erfolgreichen Einzeldateien und das Protokoll erhalten. Es entsteht keine unvollständige Druck-PDF.
 
 ## Kartenschriften in 0.5.4
 
@@ -78,7 +81,7 @@ Zum Ändern der Schrift im PDF ist ein PDF-Editor mit den passenden lokal instal
 
 1. Über **Ordner wählen** den Eingabeordner öffnen. Sprache und Einzelkartenbeschnitt sind über **Einzelkarte** erreichbar. Die Liste wird nach Dateinamen mit natürlicher Zahlenfolge sortiert. **Unterordner** schließt weitere Verzeichnisse ein. Auftragsordner werden übersprungen.
 2. **Automatik** platziert fertige Kartenbilder direkt. Für andere Motive ermittelt sie eine Ausgabe. **Fertige Karten platzieren** überspringt reine Motive. **Karten neu rendern** baut auch bestehende Kartenbilder mit den Daten ihrer Edition neu auf. Eigene Bildbearbeitungen sind dabei nicht Teil des Neuaufbaus. Für dieselbe Edition sind der Proxyshop-Dateiname oder `Name [SET] {Nummer}.jpg` am zuverlässigsten.
-3. Mit den Pfeilen durch die A4-Bögen blättern. Eine Karte anklicken oder die Listenzeile doppelt anklicken. Kartennamen bei Bedarf ergänzen. Ein Klick in der Bildergalerie wählt die gezeigte Originalausgabe für genau diesen Platz und veranlasst einen neuen Export. **Direkt** verwendet eine fertige Eingabekarte unverändert, **Zurücksetzen** stellt die Ordnerautomatik wieder her. Die Galerie zeigt Referenzen vor dem Rendern. Orange markierte Dateien prüfen, grün markierte haben eine eigene Auswahl.
+3. Mit den Pfeilen durch die A4-Bögen blättern. Eine Karte anklicken oder die Listenzeile doppelt anklicken. Kartennamen bei Bedarf ergänzen. Ein Klick in der Bildergalerie wählt die gezeigte Originalausgabe für genau diesen Platz und veranlasst einen neuen Export. Außerhalb des Modus **Immer alle neu rendern** verwendet **Direkt** eine fertige Eingabekarte unverändert, **Zurücksetzen** stellt die Ordnerautomatik wieder her. Die Galerie zeigt Referenzen vor dem Rendern. Orange markierte Dateien prüfen, grün markierte haben eine eigene Auswahl.
 4. **Abstand** von 0 bis 4 mm einstellen. Bei 0 mm haben benachbarte Karten eine gemeinsame Schnittlinie. Das 3 × 3-Raster mit 63 × 88 mm Endformat bleibt mittig. **Vinyl** reduziert kräftiges Cyan und Blau nur für Bilder im Druck-PDF. Einzelkarten-PDFs behalten ihre Farben und Vektoren. Die Vorschau zeigt die Eingabemotive ohne diese Korrektur.
 5. Mit **Druck-PDF erstellen** starten. Pro Auftrag entsteht ein eigener Unterordner mit einer mehrseitigen PDF oder mit **PDF je Bogen** einzelnen PDFs. Neue PNGs und optional bearbeitbare Projekte liegen unter `Karten`. Fertige Eingaben bleiben an ihrem Speicherort. `Protokoll.txt` nennt die Eingaben, Platzierung und Fehler. Bei unsicherer Erkennung im Modus **Karten neu rendern** wird ein fertiges Kartenbild im Originalformat übernommen und als **Original** protokolliert. Uneindeutige reine Motive oder defekte Dateien werden übersprungen. Die nachfolgenden Plätze rücken dann auf. **Stopp** hält nach dem laufenden Arbeitsschritt an und lässt fertige Ergebnisse bestehen.
 6. Über **PDF öffnen** das Ergebnis prüfen und bei **100 % / tatsächliche Größe** auf A4 drucken. Keine Seitenanpassung. Die App sendet keine Druckaufträge.
@@ -91,7 +94,7 @@ Eingaben sind PNG, JPEG, TIFF, BMP, WebP, einzelne Scryfall-Karten als JSON, Pho
 
 - Der Desktop exportiert standardmäßig im Endformat. Bei 1200 ppi sind das 2976 × 4157 Pixel, bei 2400 ppi 5953 × 8315 Pixel. **Mit Beschnitt** behält die größere Arbeitsfläche der Vorlage bei. Das A4-Modul erkennt beide Formate. Die Python-Schnittstelle und die Kommandozeile behalten den bisherigen Beschnitt als Vorgabe.
 - Moderne PSD-Layouts erhalten weiße Textebenen für die verfügbaren Künstler- und Editionsangaben sowie die Copyrightzeile. Die Fußzeile ist eine Annäherung. Lizenzzeilen, ältere Drucke und mehrsprachige Ausgaben können abweichen. Retro-Layouts nutzen diese moderne Zeile nicht.
-- Bei passenden randlosen Karten mit weißer Schrift prüft die Automatik Zeilenpositionen und Wortbreiten am Bild der gewählten Edition. Name, Typ, Regelzeilen, gegebenenfalls Flavourtext und Stärke/Widerstand werden bei passender Geometrie in PhotoCraft bearbeitbar. Geprüft mit den englischen Doctor-Doom-Drucken PMEI 2026-26, LMAR 7, MSC 6 und MSC 880. Symbole und Fußzeile bleiben dort Bestandteil des Referenzbilds. Bei unklarer Zuordnung, anderen Rahmen oder Symbolen im Regeltext bleibt der Originaldruck gerastert. **Originalbild** wählt diese Variante ausdrücklich. In der Stapelliste kennzeichnet **Raster** die entsprechende Ausgabe.
+- Bei passenden randlosen Karten mit weißer Schrift prüft die Automatik Zeilenpositionen und Wortbreiten am Bild der gewählten Edition. Name, Typ, Regelzeilen, gegebenenfalls Flavourtext und Stärke/Widerstand werden bei passender Geometrie in PhotoCraft bearbeitbar. Geprüft mit den englischen Doctor-Doom-Drucken PMEI 2026-26, LMAR 7, MSC 6 und MSC 880. Symbole und Fußzeile bleiben dort Bestandteil des Referenzbilds. Nur die ausdrückliche Auswahl **Originalbild** im Einzelkartenfenster exportiert die vollständige gerasterte Ausgabe. In der Stapelliste kennzeichnet **Raster** die entsprechende Ausgabe.
 
 ## Karte erstellen
 

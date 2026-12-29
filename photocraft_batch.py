@@ -23,12 +23,12 @@ EXPORTED = re.compile(r"([a-z0-9]{2,8}) ([\w★+-]+) (en|de) (.+) - \d{3,4}ppi(?
 
 @dataclass(frozen=True)
 class Options:
-    mode: str = "auto"
+    mode: str = "force"
     recursive: bool = False
     gap: float = 0
     vinyl: bool = True
     split: bool = False
-    dpi: int = 1200
+    dpi: int = 2400
     lang: str = "en"
     upscale: str = "auto"
     layered: bool = False
@@ -564,6 +564,8 @@ def prepare(entry, index, out, opt, progress, record, check, parts):
             break
         suffix = max(2, suffix + 1)
 
+    if opt.mode == "force":
+        card = dict(card, _raster=False)
     return render(
         card,
         None,

@@ -81,11 +81,11 @@ class PhotoCraftTests(unittest.TestCase):
             fetch.return_value = p.read_bytes()
             self.assertIsNone(match_token(p, [token, dict(token)]))
             with patch("photocraft_batch.search", return_value=[token]):
-                entry = plan(p, Options(duplex=False))
+                entry = plan(p, Options(mode="auto", duplex=False))
                 self.assertTrue(entry.direct)
                 self.assertIs(entry.card, token)
             with patch("photocraft_batch.search", side_effect=OSError("offline")):
-                self.assertIsNone(plan(p, Options(duplex=False)).card)
+                self.assertIsNone(plan(p, Options(mode="auto", duplex=False)).card)
 
     def test_proxyshop_frames(self):
         self.assertEqual(get_frame_details(self.card)["background"], "U")

@@ -22,6 +22,9 @@ class Line:
     width: int
     size: float
     italic: int = -1
+    font: str = ""
+    color: str = "#ffffff"
+    runs: list | None = None
 
 
 def candidate(card):
@@ -236,12 +239,14 @@ def typeset(rpc, plan, width, height, ww, hh, dpi):
             y=top + scale * line.baseline,
             name=line.role,
             text=line.text,
-            font=fontname,
+            font=line.font or fontname,
             fontStyle="Regular" if body else "Bold",
-            color="#ffffff",
+            color=line.color,
             size=line.size * scale * 72 / dpi,
         )
         layer = info["layer"]
+        if line.runs:
+            cmd("type.edit", layer=layer, text=line.text, runs=line.runs)
         if line.italic >= 0:
             cmd(
                 "type.setStyle",

@@ -740,17 +740,30 @@ def credits(rpc, card, dpi):
 
 def fallback(rpc, card, art, dest, dpi, mode, progress):
     ref = reference(card, dest)
-    window = art_window(card, ref) if art else None
-    if art and not window:
-        raise ValueError(
-            "Sonderlayout ohne sicheres Bildfenster. Für den Originaldruck die eigene Illustration abwählen."
-        )
-    plan = reconstruct(card, ref, dest) if not window else None
-    if plan:
+    window = None
+    plan = None
+    if card.get("_raster"):
+        window = art_window(card, ref) if art else None
+        if art and not window:
+            raise ValueError(
+                "Sonderlayout ohne sicheres Bildfenster. Eigene Illustration abwählen."
+            )
+        progress("Originalausgabe mit gerasterter Schrift …")
+    else:
+        if not art:
+            plan = reconstruct(card, ref, dest)
+        if not plan:
+            from photocraft_special import rebuild
+
+            parts = rebuild(card, ref, dest, styled_rules)
+            if not parts:
+                raise ValueError(
+                    "Kein sicherer Neusatz für diese Ausgabe. Bitte eine andere Edition wählen."
+                )
+            plan, extracted, window = parts
+            art = art or extracted
         ref = plan[0]
         progress("Originalrahmen mit bearbeitbaren Textebenen …")
-    else:
-        progress("Originalausgabe mit gerasterter Schrift …")
     k = dpi / 1200
     width, height = round(3264 * k), round(4440 * k)
     backing = dest / "Beschnitt.png"
@@ -798,7 +811,7 @@ def render(
     output,
     layered=True,
     progress=lambda message: None,
-    dpi=1200,
+    dpi=2400,
     upscale="auto",
     side=0,
     folder=None,

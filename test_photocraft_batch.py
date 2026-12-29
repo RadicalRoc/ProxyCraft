@@ -34,6 +34,57 @@ class FolderTests(unittest.TestCase):
         Image.new("RGB", (126, 176), "blue").save(self.card)
 
     @patch("photocraft_batch.render")
+    def test_default_rebuilds_every_copy_even_with_old_raster_override(self, render):
+        self.assertEqual((Options().mode, Options().dpi), ("force", 2400))
+        render.return_value = [self.card]
+        selected = Entry(self.card, dict(name="Card", _raster=True), direct=True)
+        job = run([selected, selected], self.root)
+        self.assertEqual((job.count, render.call_count), (2, 2))
+        for call in render.call_args_list:
+            self.assertEqual(call.kwargs["dpi"], 2400)
+            self.assertFalse(call.args[0].get("_raster"))
+        self.assertTrue(selected.card["_raster"])
+
+    def test_token_rebuild_separates_art_and_removes_old_labels(self):
+        from PIL import ImageDraw
+        from photocraft_special import rebuild
+        from photocraft_engine import styled_rules
+
+        reference = Image.new("RGB", (744, 1040), "white")
+        draw = ImageDraw.Draw(reference)
+        draw.rectangle((31, 122, 712, 838), fill="blue")
+        for box in ((310, 65, 425, 93), (65, 865, 355, 889), (613, 941, 666, 966)):
+            draw.rectangle(box, fill="black")
+        reference.save(self.card)
+        card = dict(
+            layout="token",
+            name="Robot",
+            type_line="Token Creature — Robot",
+            power="2",
+            toughness="2",
+        )
+        (frame, lines, _), art, _ = rebuild(card, self.card, self.root, styled_rules)
+        self.assertEqual([x.text for x in lines], ["Robot", card["type_line"], "2/2"])
+        with Image.open(frame) as clean, Image.open(art) as crop:
+            self.assertGreater(min(clean.getpixel((330, 72))), 190)
+            self.assertEqual(clean.getpixel((330, 355)), (0, 0, 0))
+            self.assertEqual(crop.getpixel((50, 50)), (0, 0, 255))
+
+    @patch("photocraft_engine.reference")
+    def test_no_unmodified_raster_fallback(self, reference):
+        from unittest.mock import Mock
+        from photocraft_engine import fallback
+
+        rpc = Mock()
+        reference.return_value = self.card
+        card = dict(layout="unknown", name="Card", type_line="Artifact")
+        with self.assertRaisesRegex(ValueError, "Neusatz"):
+            fallback(rpc, card, None, self.root, 300, "off", lambda _: None)
+        rpc.assert_not_called()
+        fallback(rpc, dict(card, _raster=True), None, self.root, 300, "off", lambda _: None)
+        self.assertEqual(rpc.call_args.kwargs["path"], str(self.card))
+
+    @patch("photocraft_batch.render")
     @patch("photocraft_batch.resolve")
     def test_force_resolves_old_direct_and_unassigned_entries(self, resolve, render):
         card = dict(name="Card", set="abc", collector_number="1", lang="en")
@@ -171,7 +222,7 @@ class FolderTests(unittest.TestCase):
         writer = PdfWriter()
         writer.add_blank_page(63 * MM, 88 * MM)
         writer.write(str(p))
-        result = run([p, self.card], self.root, Options(gap=0.3))
+        result = run([p, self.card], self.root, Options(mode="auto", gap=0.3))
         data = PdfReader(result.pdfs[0]).pages[0].get_contents().get_data()
         self.assertTrue(data.endswith(white_marks(2, 0.3)))
         self.assertIn(b"1 G 0.10 w", data)
@@ -190,7 +241,9 @@ class FolderTests(unittest.TestCase):
         bad = self.root / "broken.jpg"
         bad.write_bytes(b"bad")
         before = self.card.read_bytes()
-        job = run([self.card, bad] + [self.card] * 9, self.root, Options(gap=0, vinyl=False))
+        job = run(
+            [self.card, bad] + [self.card] * 9, self.root, Options(mode="auto", gap=0, vinyl=False)
+        )
         self.assertEqual(job.count, 10)
         self.assertIn("Prüfen", job.records[1])
         self.assertIn("Bogen 2 · Platz 1", job.records[-1]["Platz"])
@@ -212,10 +265,10 @@ class FolderTests(unittest.TestCase):
             if msg.startswith("Bogen 1"):
                 event.set()
 
-        first = run([self.card] * 10, self.root, notify=notify, cancel=event)
+        first = run([self.card] * 10, self.root, Options(mode="auto"), notify=notify, cancel=event)
         self.assertTrue(first.stopped)
         self.assertFalse(first.pdfs)
-        second = run([self.card] * 10, self.root, Options(split=True, gap=2))
+        second = run([self.card] * 10, self.root, Options(mode="auto", split=True, gap=2))
         self.assertNotEqual(first.folder, second.folder)
         self.assertEqual(len(second.pdfs), 2)
         self.assertTrue(all(len(PdfReader(str(p)).pages) == 1 for p in second.pdfs))
@@ -225,16 +278,16 @@ class FolderTests(unittest.TestCase):
         writer = PdfWriter()
         writer.add_blank_page(63 * MM, 88 * MM)
         writer.write(str(p))
-        job = run([p, self.card], self.root)
+        job = run([p, self.card], self.root, Options(mode="auto"))
         self.assertEqual(job.count, 2)
-        self.assertEqual(run(job.pdfs, self.root).count, 0)
+        self.assertEqual(run(job.pdfs, self.root, Options(mode="auto")).count, 0)
 
     @patch("photocraft_batch.printing")
     def test_edition_from_export(self, lookup):
         p = self.root / "abc 17 en My Card - 2400ppi (2).png"
         self.card.rename(p)
         lookup.return_value = {"name": "My Card"}
-        self.assertIsNone(plan(p, Options(duplex=False)).card)
+        self.assertIsNone(plan(p, Options(mode="auto", duplex=False)).card)
         selected = plan(p, Options(mode="render"))
         lookup.assert_called_once_with("abc", "17", "en")
         self.assertIsNone(selected.art)
@@ -249,7 +302,7 @@ class FolderTests(unittest.TestCase):
     def test_one_choice_per_copy(self, render):
         render.return_value = [self.card]
         selected = Entry(self.card, {"name": "Alternate", "set": "abc", "collector_number": "27"})
-        result = run([self.card, selected, self.card], self.root)
+        result = run([self.card, selected, self.card], self.root, Options(mode="auto"))
         self.assertEqual(result.count, 3)
         self.assertEqual(render.call_count, 1)
         self.assertIn("Alternate", result.records[1]["Ausgabe"])
@@ -308,7 +361,9 @@ class FolderTests(unittest.TestCase):
     def test_duplex_mixed_and_partial(self, render):
         render.return_value = [self.card]
         selected = self.modal_entry(1)
-        result = run([selected, self.card, selected, selected, selected], self.root)
+        result = run(
+            [selected, self.card, selected, selected, selected], self.root, Options(mode="auto")
+        )
         self.assertEqual(result.count, 5)
         self.assertEqual([x.name for x in result.pdfs], ["Druckboegen-A4.pdf", "MDFC-A4.pdf"])
         self.assertEqual([c.kwargs["side"] for c in render.call_args_list], [0, 1] * 4)
@@ -338,7 +393,7 @@ class FolderTests(unittest.TestCase):
     @patch("photocraft_batch.render")
     def test_duplex_missing_face_does_not_shift(self, render):
         render.side_effect = [[self.card], ValueError("broken back"), [self.card], [self.card]]
-        result = run([self.modal_entry()] * 2, self.root)
+        result = run([self.modal_entry()] * 2, self.root, Options(mode="auto"))
         self.assertEqual(result.count, 1)
         self.assertIn("broken back", result.records[0]["Prüfen"])
         self.assertIn("Platz 1 ↔ 3", result.records[1]["Platz"])
@@ -359,7 +414,7 @@ class FolderTests(unittest.TestCase):
         lookup.return_value = self.modal_entry().card
         p = self.card.with_name("Front [abc] {2}.png")
         self.card.rename(p)
-        e = plan(p, Options())
+        e = plan(p, Options(mode="auto"))
         self.assertTrue(e.direct)
         self.assertEqual(e.card["layout"], "modal_dfc")
 
