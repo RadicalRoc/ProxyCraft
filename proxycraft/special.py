@@ -31,7 +31,7 @@ def rebuild(card, reference, dest, style):
             # Halftone scans can have isolated dark dots everywhere. The
             # rightmost area belongs to the set symbol, not the type line.
             area = cv2.GaussianBlur(gray[y:b, x:r], (3, 3), 0.94)
-            ink = area < min(118, np.median(area) * .68)
+            ink = area < min(118, np.median(area) * 0.68)
             mask[y:b, x:r] |= ink.astype(np.uint8) * 255
         else:
             ink = read(box, white)
@@ -84,7 +84,9 @@ def rebuild(card, reference, dest, style):
         if not plan:
             raise ValueError(error + " (" + role + ")")
         pos = 0
-        for part, row, left in zip(plan.text.splitlines(), rows, positions, strict=True):
+        for part, row, left in zip(
+            plan.text.splitlines(), rows, positions, strict=True
+        ):
             end = pos + len(part)
             spans = [
                 dict(s, start=max(0, s["start"] - pos), end=min(end, s["end"]) - pos)
@@ -114,7 +116,9 @@ def rebuild(card, reference, dest, style):
     pt = "power" in card and "toughness" in card
     edition = (card.get("set"), card.get("collector_number"))
     original = (
-        card.get("lang") == "en" and not card.get("printed_text") and not card.get("_custom_text")
+        card.get("lang") == "en"
+        and not card.get("printed_text")
+        and not card.get("_custom_text")
     )
     mana = len(re.findall(r"\{[^}]+\}", card.get("mana_cost", "")))
     if layout == "token" and not card.get("full_art") and not mana:
@@ -155,7 +159,9 @@ def rebuild(card, reference, dest, style):
             block(value, (378, top, 681, end))
         for cost, level, baseline in [(cost2, 2, 398), (cost3, 3, 611)]:
             price, _, title = cost.partition(": ")
-            if title != f"Level {level}" or not re.fullmatch(r"(\{[^}]+\}){1,4}", price):
+            if title != f"Level {level}" or not re.fullmatch(
+                r"(\{[^}]+\}){1,4}", price
+            ):
                 raise ValueError(error)
             # Keep the original cost discs and divider, rebuild the level caption.
             label(
@@ -173,7 +179,10 @@ def rebuild(card, reference, dest, style):
         rules = (
             rules.replace("their hand", "his or her hand")
             .replace("mana value", "converted mana cost")
-            .replace(", then shuffle. Transmute only", ". Then shuffle your library. Play only")
+            .replace(
+                ", then shuffle. Transmute only",
+                ". Then shuffle your library. Play only",
+            )
         )
         block(rules, (69, 660, 671, 925))
     elif (
@@ -207,11 +216,17 @@ def rebuild(card, reference, dest, style):
             967,
             40,
         )
-    cleaned = cv2.inpaint(rgb, cv2.dilate(mask, np.ones((5, 5), np.uint8)), 5, cv2.INPAINT_TELEA)
+    cleaned = cv2.inpaint(
+        rgb, cv2.dilate(mask, np.ones((5, 5), np.uint8)), 5, cv2.INPAINT_TELEA
+    )
     x, y, r, b = aperture
     extracted = dest / "Artwork-crop.png"
     image.crop(aperture).save(extracted)
     cleaned[y + 1 : b - 1, x + 1 : r - 1] = 0
     background = dest / "Frame.png"
     Image.fromarray(cleaned).save(background)
-    return (background, lines, None), extracted, (x / 744, y / 1040, (r - x) / 744, (b - y) / 1040)
+    return (
+        (background, lines, None),
+        extracted,
+        (x / 744, y / 1040, (r - x) / 744, (b - y) / 1040),
+    )

@@ -43,7 +43,9 @@ def geometry(width, height):
     elif abs(ratio - 63 / 88) < 0.006:
         scale = max(63 / width, 88 / height)
     else:
-        raise ValueError(f"{width} × {height} px passen nicht zum Kartenformat 63 × 88 mm.")
+        raise ValueError(
+            f"{width} × {height} px passen nicht zum Kartenformat 63 × 88 mm."
+        )
     return width * scale, height * scale, round(25.4 / scale)
 
 
@@ -79,9 +81,9 @@ def pixel_block(im, vinyl):
 
         blend = 0.14 * smooth((b - r - 6) / 46.0) * smooth((b - g + 30) / 36.0)
         y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        rgb = np.stack([np.floor(v + (y - v) * blend + 0.5) for v in (r, g, b)], axis=-1).astype(
-            np.uint8
-        )
+        rgb = np.stack(
+            [np.floor(v + (y - v) * blend + 0.5) for v in (r, g, b)], axis=-1
+        ).astype(np.uint8)
     if px.shape[2] == 4:
         rgb = ((rgb.astype(np.uint16) * px[:, :, 3:] + 127) // 255).astype(np.uint8)
     return rgb
@@ -96,7 +98,8 @@ def square_corners(rgb, first, w, h):
     rgb = rgb.copy()
     for block in (rgb, rgb[:, ::-1]):
         rows = np.minimum(
-            np.arange(first, first + len(rgb)), h - 1 - np.arange(first, first + len(rgb))
+            np.arange(first, first + len(rgb)),
+            h - 1 - np.arange(first, first + len(rgb)),
         )
         ys = np.flatnonzero(rows < radius)
         for i in ys:
@@ -109,7 +112,9 @@ def square_corners(rgb, first, w, h):
     return rgb
 
 
-def encode_image(path, spool, vinyl, check, color_transform=None, calibration=None, jpeg=0):
+def encode_image(
+    path, spool, vinyl, check, color_transform=None, calibration=None, jpeg=0
+):
     with Image.open(path) as src:
         im = ImageOps.exif_transpose(src) if src.getexif().get(274, 1) != 1 else src
         w, h = im.size
@@ -141,7 +146,9 @@ def encode_image(path, spool, vinyl, check, color_transform=None, calibration=No
                 if calibration:
                     data = calibration.colors(data)
                 if color_transform is not None:
-                    data=np.asarray(ImageCms.applyTransform(Image.fromarray(data),color_transform))
+                    data = np.asarray(
+                        ImageCms.applyTransform(Image.fromarray(data), color_transform)
+                    )
                 if compact is not None:
                     compact.paste(Image.fromarray(data), (0, top))
                     continue
@@ -262,13 +269,21 @@ def white_marks(count, gap):
 class SheetWriter:
     """One spool per job. A bad input never occupies a slot."""
 
-    def __init__(self, directory, vinyl=True, check=lambda: None, gap=0, color_transform=None,
-                 calibration=None, preset="custom"):
+    def __init__(
+        self,
+        directory,
+        vinyl=True,
+        check=lambda: None,
+        gap=0,
+        color_transform=None,
+        calibration=None,
+        preset="custom",
+    ):
         if not 0 <= gap <= 4:
             raise ValueError("Zwischenraum muss zwischen 0 und 4 mm liegen.")
         self.gap = round(gap, 1)
         self.directory = Path(directory)
-        self.color_transform=color_transform
+        self.color_transform = color_transform
         self.vinyl = vinyl and color_transform is None
         self.check = check
         self.items = []
@@ -282,9 +297,18 @@ class SheetWriter:
             card_pdf(path)
             self.items.append((path, None))
             return None
-        spool = self.directory / (f"{len(self.items):06}" + (".jpg" if self.jpeg else ".flate"))
-        dims = encode_image(path, spool, self.vinyl, self.check, self.color_transform,
-                            self.calibration, self.jpeg)
+        spool = self.directory / (
+            f"{len(self.items):06}" + (".jpg" if self.jpeg else ".flate")
+        )
+        dims = encode_image(
+            path,
+            spool,
+            self.vinyl,
+            self.check,
+            self.color_transform,
+            self.calibration,
+            self.jpeg,
+        )
         if overlay is not None:
             self.overlays[spool] = overlay
         self.items.append((spool, dims))
@@ -337,7 +361,9 @@ class SheetWriter:
             transform = (
                 Transformation()
                 .scale(width * MM / w, height * MM / h)
-                .translate((x + (63 - width) / 2) * MM, (297 - y - 44 - height / 2) * MM)
+                .translate(
+                    (x + (63 - width) / 2) * MM, (297 - y - 44 - height / 2) * MM
+                )
             )
             page.merge_transformed_page(overlay, transform, expand=False)
         for path, x, y in vectors:
@@ -355,13 +381,17 @@ class SheetWriter:
             ticks.set_data(white_marks(used.keys(), self.gap))
             base = page.raw_get("/Contents")
             streams = base.get_object()
-            layers = ArrayObject(streams if isinstance(streams, ArrayObject) else [base])
+            layers = ArrayObject(
+                streams if isinstance(streams, ArrayObject) else [base]
+            )
             layers.append(writer._add_object(ticks))
             page[Name("/Contents")] = layers
         if self.calibration:
             sx, sy, dx, dy = self.calibration.matrix(back)
             if (sx, sy, dx, dy) != (1, 1, 0, 0):
-                page.add_transformation(Transformation().scale(sx, sy).translate(dx*MM, dy*MM))
+                page.add_transformation(
+                    Transformation().scale(sx, sy).translate(dx * MM, dy * MM)
+                )
 
     def save(self, path, items=None, *, reverse=None, first=0):
         items = self.items if items is None else items
@@ -369,7 +399,8 @@ class SheetWriter:
             len(self.items) != len(reverse.items)
             or self.items[first : first + len(items)] != items
             or self.gap != reverse.gap
-            or [item is None for item in self.items] != [item is None for item in reverse.items]
+            or [item is None for item in self.items]
+            != [item is None for item in reverse.items]
         ):
             raise ValueError("MDFC-Seiten passen nicht zusammen.")
         if not items:

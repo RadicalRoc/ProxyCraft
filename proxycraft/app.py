@@ -14,23 +14,33 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from proxycraft.catalog import VERSION, face, fetch, label, locate, resolve
+from proxycraft.catalog import (
+    DEFAULT_OUTPUT,
+    VERSION,
+    face,
+    fetch,
+    label,
+    locate,
+    resolve,
+)
 from proxycraft.catalog import printing as lookup
 from proxycraft.assets import UPSCALE_MODES
-from proxycraft.engine import CLI, ROOT, render, validate, dimensions
+from proxycraft.engine import ROOT, render, validate, dimensions
 from proxycraft.fullart import candidate
 from proxycraft.i18n import preferred, set_language, t, tr
 
 
 def output_file(folder, card, dpi):
-    prefix = " ".join(str(card.get(k, "")) for k in ("set", "collector_number", "lang", "name"))
+    prefix = " ".join(
+        str(card.get(k, "")) for k in ("set", "collector_number", "lang", "name")
+    )
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", prefix.strip())[:112].strip(". ")
     for i in range(1, 10000):
         suffix = "" if i == 1 else f" ({i})"
         path = Path(folder) / f"{stem} - {dpi}ppi{suffix}.png"
         if not any(path.with_suffix(s).exists() for s in (".png", ".pcraft", ".pdf")):
             return path
-    raise ValueError("Ausgabeordner prüfen.")
+    raise ValueError(t("Check the output folder.", "Ausgabeordner prüfen."))
 
 
 class Studio:
@@ -49,13 +59,18 @@ class Studio:
         self.template = template
         self.folder = Path(folder)
         self.templates = None
-        self.online=tk.BooleanVar(value=True)
-        self.sharpen=tk.BooleanVar(value=True)
+        self.online = tk.BooleanVar(value=True)
+        self.sharpen = tk.BooleanVar(value=True)
         self.files = []
         self.art_side = 0
         self.query = ""
         self.widgets = []
-        root.title(f"ProxyCraft  /  Einzelkarte  {VERSION}")
+        root.title(
+            t(
+                f"ProxyCraft  /  Single card  {VERSION}",
+                f"ProxyCraft  /  Einzelkarte  {VERSION}",
+            )
+        )
         root.minsize(890, 660)
         root.geometry("1000x706")
         root.configure(bg="#101c29")
@@ -63,13 +78,17 @@ class Studio:
         root.protocol("WM_DELETE_WINDOW", self.close)
         style = ttk.Style()
         style.theme_use("clam")
-        style.configure("TCombobox", padding=5, fieldbackground="white", foreground="#172634")
+        style.configure(
+            "TCombobox", padding=5, fieldbackground="white", foreground="#172634"
+        )
         style.map(
             "TCombobox",
             fieldbackground=[("readonly", "white")],
             foreground=[("readonly", "#172634")],
         )
-        style.configure("TProgressbar", background="#168276", troughcolor="#dce4e4", borderwidth=0)
+        style.configure(
+            "TProgressbar", background="#168276", troughcolor="#dce4e4", borderwidth=0
+        )
         left = tk.Frame(root, bg="#f4f6f5", padx=24, pady=16)
         left.pack(side="left", expand=True, fill="both")
         right = tk.Frame(root, bg="#101c29", padx=18, pady=20, width=334)
@@ -133,62 +152,115 @@ class Studio:
 
         head = row()
         caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
-        caption(head, f"   /   Einzelkarte   {VERSION}", 12, "#57717a").pack(side="left", pady=(6, 0))
-        button(head, "JSON öffnen", self.open_json).pack(side="right")
-        button(head, "Druckbögen", self.batch, True).pack(side="right", padx=5)
-        caption(row(), "01     Karte oder Artwork", 11, "#126f66", True).pack(side="left")
+        caption(
+            head,
+            t(f"   /   Single card   {VERSION}", f"   /   Einzelkarte   {VERSION}"),
+            12,
+            "#57717a",
+        ).pack(side="left", pady=(6, 0))
+        button(head, t("Open JSON", "JSON öffnen"), self.open_json).pack(side="right")
+        button(head, t("Print sheets", "Druckbögen"), self.batch, True).pack(
+            side="right", padx=5
+        )
+        caption(
+            row(),
+            t("01     Card or illustration", "01     Karte oder Artwork"),
+            11,
+            "#126f66",
+            True,
+        ).pack(side="left")
         r = row()
         self.name = field(r, 18)
         self.name.pack(side="left", fill="x", expand=True, ipady=5)
         self.lang = combo(r, ["en", "de"], 4)
         self.lang.pack(side="left", padx=7)
-        button(r, "Erkennen", self.find, True).pack(side="right")
+        button(r, t("Identify", "Erkennen"), self.find, True).pack(side="right")
         r = row()
-        button(r, "Bild erkennen …", self.browse).pack(side="left")
-        self.art_text = caption(r, "Automatisch aus der Ausgabe", 9, "#55707b")
+        button(r, t("Identify image…", "Bild erkennen …"), self.browse).pack(
+            side="left"
+        )
+        self.art_text = caption(
+            r, t("Use printing artwork", "Automatisch aus der Ausgabe"), 9, "#55707b"
+        )
         self.art_text.pack(side="left", padx=9, fill="x", expand=True)
-        button(r, "Entfernen", self.clear_art).pack(side="right")
-        button(r, "Als Motiv …", lambda: self.browse(True)).pack(side="right", padx=4)
+        button(r, t("Remove", "Entfernen"), self.clear_art).pack(side="right")
+        button(r, t("Use as art…", "Als Motiv …"), lambda: self.browse(True)).pack(
+            side="right", padx=4
+        )
         r = row()
-        caption(r, "Alternativ   Set").pack(side="left")
+        caption(r, t("Or enter a set", "Alternativ   Set")).pack(side="left")
         self.code = field(r, 6)
         self.code.pack(side="left", padx=6, ipady=4)
-        caption(r, "Nr.").pack(side="left")
+        caption(r, t("No.", "Nr.")).pack(side="left")
         self.number = field(r, 8)
         self.number.pack(side="left", padx=6, ipady=4)
-        button(r, "Druck laden", self.exact).pack(side="left")
-        button(r, "Kartentext …", self.edit).pack(side="right")
+        button(r, t("Load printing", "Druck laden"), self.exact).pack(side="left")
+        button(r, t("Edit text…", "Kartentext …"), self.edit).pack(side="right")
         self.code.bind("<Return>", lambda _: self.exact())
         self.number.bind("<Return>", lambda _: self.exact())
-        caption(row(), "02     Druck und Rahmen", 11, "#126f66", True).pack(side="left")
+        caption(
+            row(),
+            t("02     Printing and frame", "02     Druck und Rahmen"),
+            11,
+            "#126f66",
+            True,
+        ).pack(side="left")
         r = row()
         self.options = combo(r, [], 34)
         self.options.pack(side="left", fill="x", expand=True)
-        self.side = combo(r, ["Vorderseite"], 12)
+        self.side = combo(r, [t("Front", "Vorderseite")], 12)
         self.side.pack(side="right", padx=(8, 0))
         self.options.bind("<<ComboboxSelected>>", lambda _: self.select())
         self.side.bind("<<ComboboxSelected>>", lambda _: self.preview())
         self.reason = caption(
-            row(), "Name eingeben oder eine Illustration auswählen.", 9, "#466675"
+            row(),
+            t(
+                "Enter a name or select an illustration.",
+                "Name eingeben oder eine Illustration auswählen.",
+            ),
+            9,
+            "#466675",
         )
         self.reason.pack(fill="x")
         r = row()
-        self.mode = combo(r, ["Automatisch", "Originalbild", "Eigene PSD"], 14)
+        self.mode = combo(
+            r,
+            [
+                t("Automatic", "Automatisch"),
+                t("Original image", "Originalbild"),
+                t("Custom PSD", "Eigene PSD"),
+            ],
+            14,
+        )
         self.mode.pack(side="left")
         if template:
             self.mode.current(2)
         self.mode.bind("<<ComboboxSelected>>", lambda _: self.change_mode())
-        button(r, "Vorlagenordner …", self.pick_templates).pack(side="left", padx=7)
+        button(r, t("Templates…", "Vorlagenordner …"), self.pick_templates).pack(
+            side="left", padx=7
+        )
         self.chosen = caption(r, "", 9, "#466675")
         self.chosen.pack(side="left", fill="x", expand=True)
         r = row()
-        caption(r, "03     Ausgabe", 11, "#126f66", True).pack(side="left")
+        caption(r, t("03     Output", "03     Ausgabe"), 11, "#126f66", True).pack(
+            side="left"
+        )
         self.measure = caption(r, "", 10, "#126f66", True)
         self.measure.pack(side="right")
-        for title,variable in [("Schärfen",self.sharpen),("Bildsuche",self.online)]:
-            check=tk.Checkbutton(r,text=title,variable=variable,bg=r["bg"],fg="#263948",font=("Segoe UI",9))
-            check.pack(side="right",padx=3)
-            self.widgets.append((check,"normal"))
+        for title, variable in [
+            (t("Sharpen", "Schärfen"), self.sharpen),
+            (t("Art search", "Bildsuche"), self.online),
+        ]:
+            check = tk.Checkbutton(
+                r,
+                text=title,
+                variable=variable,
+                bg=r["bg"],
+                fg="#263948",
+                font=("Segoe UI", 9),
+            )
+            check.pack(side="right", padx=3)
+            self.widgets.append((check, "normal"))
         self.bleed = tk.BooleanVar(value=False)
         self.dpi = tk.Scale(
             left,
@@ -210,12 +282,12 @@ class Studio:
         self.widgets.append((self.dpi, "normal"))
         self.update_dpi()
         r = row()
-        self.up = combo(r, list(UPSCALE_MODES.values()), 18)
+        self.up = combo(r, list(map(tr, UPSCALE_MODES.values())), 18)
         self.up.pack(side="left")
         self.layered = tk.BooleanVar(value=True)
         project = tk.Checkbutton(
             r,
-            text=".pcraft-Projekt",
+            text=t(".pcraft file", ".pcraft-Projekt"),
             variable=self.layered,
             bg=r["bg"],
             fg="#263948",
@@ -225,7 +297,7 @@ class Studio:
         self.widgets.append((project, "normal"))
         bleed = tk.Checkbutton(
             r,
-            text="Mit Beschnitt",
+            text=t("Bleed", "Mit Beschnitt"),
             variable=self.bleed,
             command=self.update_dpi,
             bg=r["bg"],
@@ -235,27 +307,42 @@ class Studio:
         bleed.pack(side="left")
         self.widgets.append((bleed, "normal"))
         r = row()
-        button(r, "Zielordner …", self.browse_output).pack(side="left")
+        button(r, t("Output folder…", "Zielordner …"), self.browse_output).pack(
+            side="left"
+        )
         self.destination = caption(r, self.folder.name, 9, "#466675")
         self.destination.pack(side="left", padx=8)
-        button(r, "Exportieren", self.export, True).pack(side="right")
+        button(r, t("Export", "Exportieren"), self.export, True).pack(side="right")
         self.bar = ttk.Progressbar(left, mode="indeterminate", length=200)
         self.bar.pack(fill="x", pady=(7, 4))
-        self.status = caption(left, "Bereit", 9, "#415c65", wraplength=485, justify="left")
+        self.status = caption(
+            left, t("Ready", "Bereit"), 9, "#415c65", wraplength=485, justify="left"
+        )
         self.status.pack(fill="x")
-        self.title = caption(right, "DRUCKVORSCHAU", 10, "#85d5c1", True)
+        self.title = caption(
+            right, t("PRINT PREVIEW", "DRUCKVORSCHAU"), 10, "#85d5c1", True
+        )
         self.title.pack(fill="x")
-        self.image = tk.Label(right, text="Deine Kartenvorschau", bg=right["bg"], fg="#a6b8bf")
+        self.image = tk.Label(
+            right,
+            text=t("Your preview", "Deine Kartenvorschau"),
+            bg=right["bg"],
+            fg="#a6b8bf",
+        )
         self.image.pack(expand=True, fill="both", pady=9)
-        self.description = caption(right, "", 10, "#f0f3f5", True, wraplength=290, justify="left")
+        self.description = caption(
+            right, "", 10, "#f0f3f5", True, wraplength=290, justify="left"
+        )
         self.description.pack(fill="x")
         self.notice = caption(right, "", 9, "#b5c5ce", wraplength=288, justify="left")
         self.notice.pack(fill="x", pady=8)
         r = tk.Frame(right, bg=right["bg"])
         r.pack(fill="x")
-        button(r, "Ordner", self.open_folder).pack(side="left")
-        button(r, "PDF öffnen", self.open_pdf, True).pack(side="left", padx=4)
-        button(r, "Projekt", self.open_project).pack(side="right")
+        button(r, t("Folder", "Ordner"), self.open_folder).pack(side="left")
+        button(r, t("Open PDF", "PDF öffnen"), self.open_pdf, True).pack(
+            side="left", padx=4
+        )
+        button(r, t("Project", "Projekt"), self.open_project).pack(side="right")
         self.name.focus_set()
         self.demo()
 
@@ -266,9 +353,16 @@ class Studio:
             self.root.withdraw()
             w = self.workspace
             changed = w.lang != self.lang.get()
+            settings_changed = (
+                w.up.current() != self.up.current() or w.dpi.get() != self.dpi.get()
+            )
             w.lang = self.lang.get()
             w.up.current(self.up.current())
             w.dpi.set(self.dpi.get())
+            if settings_changed:
+                w.tools.tweak()
+            elif changed:
+                w.tools.preference()
             w.win.deiconify()
             w.win.grab_set()
             if changed:
@@ -278,7 +372,16 @@ class Studio:
 
     def demo(self):
         card = json.loads((ROOT / "assets/demo.json").read_text("utf8"))
-        self.populate(([card], 0, "Demo · zum Start einen Namen eingeben oder ein Bild wählen."))
+        self.populate(
+            (
+                [card],
+                0,
+                t(
+                    "Demo · Enter a name or select a picture to get started.",
+                    "Demo · zum Start einen Namen eingeben oder ein Bild wählen.",
+                ),
+            )
+        )
 
     def close(self):
         if self.pending:
@@ -287,8 +390,12 @@ class Studio:
         # An editor opened from the sheets is a secondary view. Closing the
         # editor must not discard the user's current print queue.
         workspace = getattr(self, "workspace", None)
-        if (workspace and workspace.startup and workspace.win.winfo_exists()
-                and workspace.win.state() == "withdrawn"):
+        if (
+            workspace
+            and workspace.startup
+            and workspace.win.winfo_exists()
+            and workspace.win.state() == "withdrawn"
+        ):
             self.batch()
             return
         self.pool.shutdown(wait=False, cancel_futures=True)
@@ -306,7 +413,7 @@ class Studio:
 
         def poll():
             while not self.messages.empty():
-                self.status.configure(text=self.messages.get())
+                self.status.configure(text=tr(self.messages.get()))
             if not task.done():
                 self.root.after(120, poll)
                 return
@@ -315,11 +422,11 @@ class Studio:
             for widget, state in self.widgets:
                 widget.configure(state=state)
             try:
-                self.status.configure(text="Bereit")
+                self.status.configure(text=t("Ready", "Bereit"))
                 callback(task.result())
             except Exception as exc:
-                self.status.configure(text="Vorgang angehalten")
-                messagebox.showerror("ProxyCraft", str(exc), parent=self.root)
+                self.status.configure(text=t("Operation stopped", "Vorgang angehalten"))
+                messagebox.showerror("ProxyCraft", tr(str(exc)), parent=self.root)
 
         self.root.after(120, poll)
 
@@ -337,21 +444,33 @@ class Studio:
             self.art_text.configure(text=self.art.name[:24])
             if as_art and self.cards:
                 self.art_side = self.side.current()
-                self.status.configure(text="Eigenes Motiv für die ausgewählte Seite.")
+                self.status.configure(
+                    text=t(
+                        "Custom illustration for this face.",
+                        "Eigenes Motiv für die ausgewählte Seite.",
+                    )
+                )
             else:
                 self.name.delete(0, "end")
                 self.find()
 
     def clear_art(self):
         self.art = None
-        self.art_text.configure(text="Automatisch aus der Ausgabe")
+        self.art_text.configure(
+            text=t("Use printing artwork", "Automatisch aus der Ausgabe")
+        )
 
     def find(self):
         name = self.name.get().strip()
         lang = self.lang.get()
         art = self.art
         if not name and not art:
-            self.status.configure(text="Bitte einen Namen eingeben oder ein Artwork wählen.")
+            self.status.configure(
+                text=t(
+                    "Enter a name or select an illustration.",
+                    "Bitte einen Namen eingeben oder ein Artwork wählen.",
+                )
+            )
             return
         self.cards = []
         self.options.configure(values=[])
@@ -359,7 +478,10 @@ class Studio:
         self.run(
             lambda: resolve(name, art, lang),
             self.populate,
-            "Vergleiche Artwork und verfügbare Drucke …",
+            t(
+                "Comparing artwork and available printings…",
+                "Vergleiche Artwork und verfügbare Drucke …",
+            ),
         )
 
     def exact(self):
@@ -368,26 +490,35 @@ class Studio:
         self.options.configure(values=[])
         self.options.set("")
         self.run(
-            lambda: ([lookup(*args)], 0, "Set und Sammlernummer vorgegeben"),
+            lambda: (
+                [lookup(*args)],
+                0,
+                t(
+                    "Set and collector number supplied",
+                    "Set und Sammlernummer vorgegeben",
+                ),
+            ),
             self.populate,
-            "Lade Druck …",
+            t("Loading printing…", "Lade Druck …"),
         )
 
     def open_json(self):
-        f = filedialog.askopenfilename(filetypes=[("Kartendaten", "*.json")])
+        f = filedialog.askopenfilename(
+            filetypes=[(t("Card data", "Kartendaten"), "*.json")]
+        )
         if f:
 
             def read():
                 card = json.loads(Path(f).read_text("utf-8-sig"))
                 validate(card)
-                return [card], 0, "Lokale Kartendaten"
+                return [card], 0, t("Local card data", "Lokale Kartendaten")
 
-            self.run(read, self.populate, "Lade JSON …")
+            self.run(read, self.populate, t("Loading JSON…", "Lade JSON …"))
 
     def populate(self, result):
         self.query = self.name.get().strip()
         self.cards, side, note = result
-        self.reason.configure(text=note)
+        self.reason.configure(text=tr(note))
         self.options.configure(
             values=[
                 label(c) if c.get("set") and c.get("collector_number") else c["name"]
@@ -403,7 +534,11 @@ class Studio:
             return
         c = self.cards[self.options.current()]
         dual = bool(c.get("card_faces") and c["card_faces"][0].get("image_uris"))
-        self.side.configure(values=["Vorderseite", "Rückseite"] if dual else ["Vorderseite"])
+        self.side.configure(
+            values=[t("Front", "Vorderseite"), t("Back", "Rückseite")]
+            if dual
+            else [t("Front", "Vorderseite")]
+        )
         self.side.current(c.get("_token_side", side) if dual else 0)
         self.preview()
 
@@ -419,7 +554,14 @@ class Studio:
 
     def change_mode(self):
         if self.mode.current() == 2:
-            name = filedialog.askopenfilename(filetypes=[("Kompatible Proxyshop-Vorlage", "*.psd")])
+            name = filedialog.askopenfilename(
+                filetypes=[
+                    (
+                        t("Compatible PSD template", "Kompatible Proxyshop-Vorlage"),
+                        "*.psd",
+                    )
+                ]
+            )
             if name:
                 self.template = Path(name)
             else:
@@ -442,32 +584,48 @@ class Studio:
         try:
             path = self.layout()
         except Exception as exc:
-            self.status.configure(text=str(exc))
+            self.status.configure(text=tr(str(exc)))
             return
         live = self.mode.current() == 0 and candidate(c)
         self.chosen.configure(
             text=path.name
             if path
-            else "Full Art · Text prüfen"
+            else t("Full art · Check type", "Full Art · Text prüfen")
             if live
-            else "Originalbild"
+            else t("Original image", "Originalbild")
             if self.mode.current() == 1
-            else "Neusatz prüfen"
+            else t("Check typesetting", "Neusatz prüfen")
         )
-        self.title.configure(text="REFERENZ   /   " + c.get("set", "Demo").upper())
+        self.title.configure(
+            text=t("REFERENCE   /   ", "REFERENZ   /   ") + c.get("set", "Demo").upper()
+        )
         self.description.configure(text=c.get("printed_name", c["name"]))
         self.notice.configure(
             text=(
-                "PSD mit echten Textebenen. Die Vorschau zeigt die gewählte Ausgabe."
+                t(
+                    "PSD with live text. The preview shows the selected printing.",
+                    "PSD mit echten Textebenen. Die Vorschau zeigt die gewählte Ausgabe.",
+                )
                 if path
-                else "Weiße Schrift wird beim Export geprüft und bei sicherem Treffer neu gesetzt. Bearbeitung im .pcraft-Projekt."
+                else t(
+                    "During export, matching white text is typeset again when the layout can be verified. Edit it in the .pcraft project.",
+                    "Weiße Schrift wird beim Export geprüft und bei sicherem Treffer neu gesetzt. Bearbeitung im .pcraft-Projekt.",
+                )
                 if live
-                else "Originalrahmen mit gerasterter Schrift. Eigene Illustration nur bei erkanntem Bildfenster."
+                else t(
+                    "Original frame with raster text. Custom illustrations require a recognized opening in the frame.",
+                    "Originalrahmen mit gerasterter Schrift. Eigene Illustration nur bei erkanntem Bildfenster.",
+                )
                 if self.mode.current() == 1
-                else "Sonderrahmen wird geprüft. Kein Export als fertiges Kartenbild bei fehlendem Neusatz."
+                else t(
+                    "Checking this frame. Export needs a supported layout for live text.",
+                    "Sonderrahmen wird geprüft. Kein Export als fertiges Kartenbild bei fehlendem Neusatz.",
+                )
             )
         )
-        self.image.configure(image="", text="Vorschau wird geladen …")
+        self.image.configure(
+            image="", text=t("Loading preview…", "Vorschau wird geladen …")
+        )
         url = c.get("image_uris", {}).get("normal")
 
         def read():
@@ -491,7 +649,9 @@ class Studio:
             try:
                 self.show(task.result())
             except Exception:
-                self.image.configure(text="Keine Vorschau verfügbar", image="")
+                self.image.configure(
+                    text=t("Preview unavailable", "Keine Vorschau verfügbar"), image=""
+                )
 
         self.root.after(90, poll)
 
@@ -505,16 +665,27 @@ class Studio:
         if not self.layout():
             if self.mode.current() == 0:
                 messagebox.showinfo(
-                    "Sonderlayout",
-                    "Beim Export mit .pcraft wird die Schrift am Druckbild ausgerichtet. Erkannte Zeilen kannst du danach in PhotoCraft bearbeiten.",
+                    t("Special layout", "Sonderlayout"),
+                    t(
+                        "The .pcraft export aligns type to the printing. Edit recognized lines in PhotoCraft afterward.",
+                        "Beim Export mit .pcraft wird die Schrift am Druckbild ausgerichtet. Erkannte Zeilen kannst du danach in PhotoCraft bearbeiten.",
+                    ),
                 )
                 return
-            messagebox.showinfo("Originalbild", "Im Originalbild ist die Schrift gerastert.")
+            messagebox.showinfo(
+                t("Original image", "Originalbild"),
+                t(
+                    "The original image contains raster text.",
+                    "Im Originalbild ist die Schrift gerastert.",
+                ),
+            )
             return
         dialog = tk.Toplevel(self.root)
-        dialog.title("Kartentext bearbeiten")
+        dialog.title(t("Edit card text", "Kartentext bearbeiten"))
         c = self.current()
-        editor = tk.Text(dialog, width=68, height=19, wrap="word", padx=12, pady=12, undo=True)
+        editor = tk.Text(
+            dialog, width=68, height=19, wrap="word", padx=12, pady=12, undo=True
+        )
         fields = (
             "name",
             "mana_cost",
@@ -529,7 +700,10 @@ class Studio:
             "loyalty",
         )
         editor.insert(
-            "1.0", json.dumps({k: c[k] for k in fields if k in c}, ensure_ascii=False, indent=2)
+            "1.0",
+            json.dumps(
+                {k: c[k] for k in fields if k in c}, ensure_ascii=False, indent=2
+            ),
         )
         editor.pack(fill="both", expand=True)
 
@@ -537,7 +711,9 @@ class Studio:
             try:
                 values = json.loads(editor.get("1.0", "end"))
                 if not isinstance(values, dict) or not set(values).issubset(fields):
-                    raise ValueError("Nur Textfelder bearbeiten.")
+                    raise ValueError(
+                        t("Only edit text fields.", "Nur Textfelder bearbeiten.")
+                    )
                 edited = {**{k: v for k, v in c.items() if k not in fields}, **values}
                 validate(edited)
                 if any(
@@ -554,9 +730,9 @@ class Studio:
                 dialog.destroy()
                 self.preview()
             except Exception as e:
-                messagebox.showerror("Eingabe", str(e), parent=dialog)
+                messagebox.showerror(t("Input", "Eingabe"), tr(str(e)), parent=dialog)
 
-        ttk.Button(dialog, text="Übernehmen", command=save).pack(pady=8)
+        ttk.Button(dialog, text=t("Apply", "Übernehmen"), command=save).pack(pady=8)
         dialog.transient(self.root)
         dialog.grab_set()
 
@@ -575,13 +751,26 @@ class Studio:
         if pdf and pdf.is_file():
             os.startfile(str(pdf))
         else:
-            self.status.configure(text="Zuerst eine Karte als PDF exportieren.")
+            self.status.configure(
+                text=t(
+                    "Export a card PDF first.", "Zuerst eine Karte als PDF exportieren."
+                )
+            )
 
     def open_project(self):
         if len(self.files) > 1 and self.files[1].suffix == ".pcraft":
-            subprocess.Popen([str(Path(CLI).with_name("photocraft.exe")), str(self.files[1])])
+            from proxycraft.engine import CLI
+
+            subprocess.Popen(
+                [str(Path(CLI).with_name("photocraft.exe")), str(self.files[1])]
+            )
         else:
-            self.status.configure(text="Zuerst eine Karte mit PhotoCraft-Projekt exportieren.")
+            self.status.configure(
+                text=t(
+                    "Export a card with a PhotoCraft project first.",
+                    "Zuerst eine Karte mit PhotoCraft-Projekt exportieren.",
+                )
+            )
 
     def export(self):
         if not self.cards or self.name.get().strip() != self.query:
@@ -603,16 +792,22 @@ class Studio:
                     0.69 < ratio < 0.75
                     and c.get("image_uris")
                     and messagebox.askyesno(
-                        "Ganzes Kartenbild?",
-                        "Das Bild hat Kartenformat. Nur zur Erkennung verwenden und das Artwork der Ausgabe einsetzen?",
+                        t("Whole card image?", "Ganzes Kartenbild?"),
+                        t(
+                            "The image has card proportions. Use it for identification and keep the selected printing’s illustration?",
+                            "Das Bild hat Kartenformat. Nur zur Erkennung verwenden und das Artwork der Ausgabe einsetzen?",
+                        ),
                     )
                 ):
                     art = None
             if path is None:
                 if art and (c.get("border_color") == "borderless" or c.get("full_art")):
                     if not messagebox.askyesno(
-                        "Originalrahmen",
-                        "Das Motiv reicht bis zum Kartenrand. Die Illustration lässt sich hier nicht getrennt ersetzen. Mit dem Motiv der gewählten Edition fortfahren?",
+                        t("Original frame", "Originalrahmen"),
+                        t(
+                            "The artwork reaches the edge and cannot be replaced separately. Continue with the selected printing’s artwork?",
+                            "Das Motiv reicht bis zum Kartenrand. Die Illustration lässt sich hier nicht getrennt ersetzen. Mit dem Motiv der gewählten Edition fortfahren?",
+                        ),
                     ):
                         return
                     art = None
@@ -629,27 +824,38 @@ class Studio:
                 self.side.current(),
             )
             bleed = self.bleed.get()
-            online,sharpen=self.online.get(),self.sharpen.get()
+            online, sharpen = self.online.get(), self.sharpen.get()
 
             def produce():
                 messages = []
 
                 def report(message):
                     if "Textebenen" in message or "gerastert" in message:
-                        messages.append(message)
+                        messages.append(tr(message))
                     self.messages.put(message)
 
-                return render(*args[:5], report, *args[6:], bleed=bleed,online=online,sharpen=sharpen), messages
+                return render(
+                    *args[:5],
+                    report,
+                    *args[6:],
+                    bleed=bleed,
+                    online=online,
+                    sharpen=sharpen,
+                ), messages
 
-            self.run(produce, self.done, "Export wird vorbereitet …")
+            self.run(
+                produce, self.done, t("Preparing export…", "Export wird vorbereitet …")
+            )
         except Exception as e:
-            messagebox.showerror("Export", str(e))
+            messagebox.showerror("Export", tr(str(e)))
 
     def done(self, result):
         paths, messages = result
         self.generation += 1
         self.files = paths
-        self.status.configure(text="Gespeichert   ·   " + paths[0].name)
+        self.status.configure(
+            text=t("Saved   ·   ", "Gespeichert   ·   ") + paths[0].name
+        )
         self.title.configure(text="EXPORT   /   PNG + PDF")
         with Image.open(paths[0]) as im:
             self.notice.configure(
@@ -662,6 +868,7 @@ class Studio:
 
 def desktop():
     from proxycraft.catalog import ROOT
+
     try:
         from tkinterdnd2 import TkinterDnD
     except ImportError:
@@ -669,116 +876,207 @@ def desktop():
     root = tk.Tk()
     if TkinterDnD:
         try:
-            root.TkdndVersion=TkinterDnD._require(root)
-        except (RuntimeError,tk.TclError):
+            root.TkdndVersion = TkinterDnD._require(root)
+        except (RuntimeError, tk.TclError):
             pass
     if os.name == "nt":
         try:
-            root.iconbitmap(default=str(ROOT/"assets/ProxyCraft.ico"))
+            root.iconbitmap(default=str(ROOT / "assets/ProxyCraft.ico"))
         except tk.TclError:
             pass
-    root.icon_image = ImageTk.PhotoImage(Image.open(ROOT/"assets/ProxyCraft.png").resize((64,64)))
+    root.icon_image = ImageTk.PhotoImage(
+        Image.open(ROOT / "assets/ProxyCraft.png").resize((64, 64))
+    )
     root.iconphoto(True, root.icon_image)
     return root
 
 
-def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400,
-        online=True, sharpen=True, deck=None, project=None):
+def gui(
+    template,
+    folder,
+    source=None,
+    selection=None,
+    render_all=True,
+    dpi=2400,
+    online=True,
+    sharpen=True,
+    deck=None,
+    project=None,
+):
     from proxycraft.batch_ui import BatchWindow
-    if os.name=="nt":
+
+    if os.name == "nt":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RadicalRoc.ProxyCraft")
-    previous=None
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "RadicalRoc.ProxyCraft"
+        )
+    previous = None
     while True:
-        root=desktop()
-        app=Studio(root,folder,template)
-        app.autosave=True
+        root = desktop()
+        app = Studio(root, folder, template)
+        app.autosave = True
         app.online.set(online)
         app.sharpen.set(sharpen)
         app.dpi.set(dpi)
         app.update_dpi()
         if template is None:
             app.workspace = ui = BatchWindow(
-                app, startup=True, source=None if previous else source,
-                selection=None if previous else selection, render_all=render_all
+                app,
+                startup=True,
+                source=None if previous else source,
+                selection=None if previous else selection,
+                render_all=render_all,
             )
             if previous:
                 state, ui.tools.file, ui.target, dirty, ui.tools.history = previous
-                ui.tools.apply(state,clean=not dirty)
+                ui.tools.apply(state, clean=not dirty)
             elif project:
                 root.after_idle(lambda: ui.tools.open_project(project))
             elif deck:
                 root.after_idle(lambda: ui.deck(deck))
             elif not source and ui.tools.recovery.exists():
-                ui.status.configure(text=t("Project → Recover last session","Projekt → Letzte Sitzung wiederherstellen"))
+                ui.status.configure(
+                    text=t(
+                        "Project → Recover last session",
+                        "Projekt → Letzte Sitzung wiederherstellen",
+                    )
+                )
+            from proxycraft.update_ui import automatic
+
+            root.after(3500, lambda: automatic(ui.tools))
         root.mainloop()
-        if not hasattr(app,"restart"):
+        if not hasattr(app, "restart"):
             break
-        previous=app.restart
+        previous = app.restart
         if not ui.tools.close():
             del app.restart
             root.mainloop()
             break
-        ui.token+=1
-        ui.generation+=1
-        app.pool.shutdown(wait=False,cancel_futures=True)
-        for timer in root.tk.splitlist(root.tk.call("after","info")):
-            root.after_cancel(timer)
+        ui.token += 1
+        ui.generation += 1
+        app.pool.shutdown(wait=True, cancel_futures=True)
+        for timer in root.tk.splitlist(root.tk.call("after", "info")):
+            # Callbacks can belong to a child widget. Leave command cleanup
+            # to that widget when the interpreter is torn down.
+            root.tk.call("after", "cancel", timer)
         root.destroy()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project_file",type=Path,nargs="?",help="Open a .proxycraft project")
-    parser.add_argument("--project",type=Path,help="Open a .proxycraft project")
-    parser.add_argument("--language",choices=("de","en"),default=preferred(),help="Interface language")
+    parser.add_argument(
+        "project_file", type=Path, nargs="?", help="Open a .proxycraft project"
+    )
+    parser.add_argument("--project", type=Path, help="Open a .proxycraft project")
+    parser.add_argument(
+        "--language",
+        choices=("de", "en"),
+        default=preferred(),
+        help="Interface language",
+    )
     parser.add_argument("--version", action="version", version=f"ProxyCraft {VERSION}")
-    parser.add_argument("--deck", help="Moxfield- oder Archidekt-Link oder Pfad zu einer Textdatei")
+    parser.add_argument(
+        "--diagnostics", type=Path, help="Run offline checks and write a new JSON file"
+    )
+    parser.add_argument(
+        "--deck", help="Public Moxfield or Archidekt URL or plain text decklist path"
+    )
     parser.add_argument("--template", type=Path)
-    parser.add_argument("--folder", type=Path, default=ROOT / "out")
-    parser.add_argument("--source", type=Path, help="Kartenordner im A4-Fenster")
+    parser.add_argument("--folder", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--source", type=Path, help="Card folder to load in the A4 workspace"
+    )
     parser.add_argument(
         "--render-all",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Immer alle Karten im A4-Fenster neu rendern",
+        help="Re-render all cards in the A4 workspace",
     )
-    parser.add_argument("--selection", type=Path, help="Protokoll für die Editionsauswahl")
+    parser.add_argument(
+        "--selection", type=Path, help="Job report for restoring printings"
+    )
     parser.add_argument("--card", type=Path)
     parser.add_argument("--name")
     parser.add_argument("--art", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--dpi", type=int, default=2400)
     parser.add_argument("--upscale", choices=tuple(UPSCALE_MODES), default="auto")
-    parser.add_argument("--no-art-search", "--no-mtgpics", action="store_true",
-                        help="Zusätzliche Online-Bildquellen deaktivieren")
-    parser.add_argument("--no-sharpen",action="store_true",help="Feinschärfung abschalten")
+    parser.add_argument(
+        "--no-art-search",
+        "--no-mtgpics",
+        action="store_true",
+        help="Disable additional online artwork sources",
+    )
+    parser.add_argument(
+        "--no-sharpen", action="store_true", help="Disable illustration sharpening"
+    )
     parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
     set_language(args.language)
-    project=args.project or args.project_file
-    if project and (project.suffix.lower()!=".proxycraft" or (args.project and args.project_file) or
-                    any((args.template,args.source,args.selection,args.name,args.deck,args.card,args.art,args.out))):
-        parser.error(t("Choose one .proxycraft project.","Eine .proxycraft-Datei angeben."))
+    if args.diagnostics:
+        from proxycraft.diagnostics import check
+
+        check(args.diagnostics)
+        return
+    project = args.project or args.project_file
+    if project and (
+        project.suffix.lower() != ".proxycraft"
+        or (args.project and args.project_file)
+        or any(
+            (
+                args.template,
+                args.source,
+                args.selection,
+                args.name,
+                args.deck,
+                args.card,
+                args.art,
+                args.out,
+            )
+        )
+    ):
+        parser.error(
+            t("Choose one .proxycraft project.", "Eine .proxycraft-Datei angeben.")
+        )
     if args.deck:
         from proxycraft.decks import read_file, deck_endpoint
 
-        if any((args.template, args.selection, args.card, args.name, args.art, args.out)):
-            parser.error("--deck öffnet die Druckbögen und benötigt eine eigene Auswahl.")
+        if any(
+            (args.template, args.selection, args.card, args.name, args.art, args.out)
+        ):
+            parser.error(
+                t(
+                    "--deck opens the sheet editor and requires a separate selection.",
+                    "--deck öffnet die Druckbögen und benötigt eine eigene Auswahl.",
+                )
+            )
         try:
-            if "://" in args.deck or re.match(r"^(?:www\.)?(?:moxfield|archidekt)\.com/", args.deck, re.I):
+            if "://" in args.deck or re.match(
+                r"^(?:www\.)?(?:moxfield|archidekt)\.com/", args.deck, re.I
+            ):
                 deck_endpoint(args.deck)
             else:
                 args.deck = read_file(args.deck)
         except (ValueError, OSError) as exc:
-            parser.error(str(exc))
+            parser.error(tr(str(exc)))
     if not any((args.card, args.name, args.art, args.out)):
-        gui(args.template, args.folder, args.source, args.selection, args.render_all, args.dpi,
-            not args.no_art_search, not args.no_sharpen, deck=args.deck, **({"project":project} if project else {}))
+        gui(
+            args.template,
+            args.folder,
+            args.source,
+            args.selection,
+            args.render_all,
+            args.dpi,
+            not args.no_art_search,
+            not args.no_sharpen,
+            deck=args.deck,
+            **({"project": project} if project else {}),
+        )
         return
     if not args.out:
-        parser.error("--out fehlt")
+        parser.error(t("--out is required", "--out fehlt"))
     try:
         side = 0
         if args.card:
@@ -786,22 +1084,23 @@ def main():
         else:
             cards, side, note = resolve(args.name or "", args.art)
             card = cards[0]
-            print(note, label(card))
+            print(tr(note), label(card))
         render(
             card,
             args.template,
             args.art,
             args.out,
             not args.png_only,
-            print,
+            lambda message: print(tr(message)),
             args.dpi,
             args.upscale,
             1 if args.back else side,
             pdf=not args.png_only,
-            online=not args.no_art_search, sharpen=not args.no_sharpen,
+            online=not args.no_art_search,
+            sharpen=not args.no_sharpen,
         )
     except Exception as exc:
-        parser.exit(1, f"{exc}\n")
+        parser.exit(1, tr(str(exc)) + "\n")
 
 
 if __name__ == "__main__":

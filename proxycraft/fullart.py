@@ -7,15 +7,23 @@ Never guess line breaks from the card name or reuse a different edition's layout
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 from PIL import Image, ImageFont
-from proxycraft.catalog import cv2, np, type_label
+from proxycraft.catalog import cv2, np, type_label, font_path
 
 
 # PMEI 2026-26, in reference pixels. Use the same silhouette for the
 # PhotoCraft foreground and the knockout in the PDF name layer.
-HOOD = ((391, 109), (411, 87), (421, 79), (437, 72), (450, 72), (459, 75), (466, 87), (476, 109))
+HOOD = (
+    (391, 109),
+    (411, 87),
+    (421, 79),
+    (437, 72),
+    (450, 72),
+    (459, 75),
+    (466, 87),
+    (476, 109),
+)
 
 
 @dataclass
@@ -43,7 +51,7 @@ def candidate(card):
 
 @lru_cache(maxsize=3)
 def font(file):
-    return ImageFont.truetype(str(Path(__file__).resolve().parents[1] / "fonts" / file), 100)
+    return ImageFont.truetype(str(font_path(file)), 100)
 
 
 def paragraphs(c):
@@ -108,7 +116,12 @@ def wrap(groups, rows):
         segment = words[a:b]
         value = " ".join(v[1] for v in segment)
         where = next(
-            (sum(len(v[1]) + 1 for v in segment[:n]) for n, v in enumerate(segment) if v[2]), -1
+            (
+                sum(len(v[1]) + 1 for v in segment[:n])
+                for n, v in enumerate(segment)
+                if v[2]
+            ),
+            -1,
         )
         role = "Flavor" if segment[0][4] else "Rules"
         result.append(Line(f"{role} {i + 1:02}", value, 65, y, w, px, where))
@@ -175,7 +188,12 @@ def reconstruct(c, reference, dest):
     for line in body:
         y = line.baseline
         zones.append(
-            (59, max(655, y - round(0.77 * line.size)), min(685, 72 + line.width), min(y + 10, 951))
+            (
+                59,
+                max(655, y - round(0.77 * line.size)),
+                min(685, 72 + line.width),
+                min(y + 10, 951),
+            )
         )
     if "power" in c and "toughness" in c:
         pt = f"{c['power']}/{c['toughness']}"
@@ -186,7 +204,14 @@ def reconstruct(c, reference, dest):
         if not 35 <= 100 * w / face.getlength(pt) <= 45:
             return None
         lines.append(
-            Line("Power and Toughness", pt, int(xs.min()) + 595, int(ys.max()) + 935, w, 40)
+            Line(
+                "Power and Toughness",
+                pt,
+                int(xs.min()) + 595,
+                int(ys.max()) + 935,
+                w,
+                40,
+            )
         )
         zones.append((595, 933, 684, 976))
     mask = np.zeros(ink.shape, np.uint8)
@@ -209,37 +234,68 @@ def reconstruct(c, reference, dest):
     return background, lines, foreground
 
 
-def footer(card,plan):
+def footer(card, plan):
     # Small type from measured black footers only. Never infer the physical
     # printing year from a re-release or overwrite the brush / legal marks.
-    years={("pmei","2026-26"):2026,("msc","155"):2026,("tdc","194"):2025,
-        ("dsk","136"):2024,("tmt","89"):2026,("ttrc","1"):2026,
-        ("tmsh","20"):2026,("sld","1736"):2024,("plst","TLCC-1"):2023}
-    key=card.get("set"),card.get("collector_number")
-    if key not in years or card.get("lang")!="en" or not card.get("artist"):
+    years = {
+        ("pmei", "2026-26"): 2026,
+        ("msc", "155"): 2026,
+        ("tdc", "194"): 2025,
+        ("dsk", "136"): 2024,
+        ("tmt", "89"): 2026,
+        ("ttrc", "1"): 2026,
+        ("tmsh", "20"): 2026,
+        ("sld", "1736"): 2024,
+        ("plst", "TLCC-1"): 2023,
+    }
+    key = card.get("set"), card.get("collector_number")
+    if key not in years or card.get("lang") != "en" or not card.get("artist"):
         return False
     from proxycraft.pdf import font_file
-    path,lines,_=plan
+
+    path, lines, _ = plan
     with Image.open(path) as im:
-        rgb=np.array(im.convert("RGB"))
-    mask=np.zeros(rgb.shape[:2],np.uint8)
-    added=[]
-    for role,value,x,right,y,fontname,filename,size in [
-        ("Artist",card["artist"],164,336,988,"Beleren Small Caps","Beleren Small Caps.ttf",18.3),
-        ("Copyright",f"™ & © {years[key]} Wizards of the Coast",440,697,
-          970 if key==("tdc","194") else 988,"Plantin MT Pro","PlantinMTProRg.TTF",16.75)]:
-        area=rgb[y:y+22,x:right].min(2)
-        ys,xs=np.where(area>140)
-        if not len(xs) or not 9<=np.ptp(ys)<=16 or np.median(area)>55:
+        rgb = np.array(im.convert("RGB"))
+    mask = np.zeros(rgb.shape[:2], np.uint8)
+    added = []
+    for role, value, x, right, y, fontname, filename, size in [
+        (
+            "Artist",
+            card["artist"],
+            164,
+            336,
+            988,
+            "Beleren Small Caps",
+            "Beleren Small Caps.ttf",
+            18.3,
+        ),
+        (
+            "Copyright",
+            f"™ & © {years[key]} Wizards of the Coast",
+            440,
+            697,
+            970 if key == ("tdc", "194") else 988,
+            "Plantin MT Pro",
+            "PlantinMTProRg.TTF",
+            16.75,
+        ),
+    ]:
+        area = rgb[y : y + 22, x:right].min(2)
+        ys, xs = np.where(area > 140)
+        if not len(xs) or not 9 <= np.ptp(ys) <= 16 or np.median(area) > 55:
             return False
-        width=int(np.ptp(xs))+2
-        if not .90<width/font_file(filename).stringWidth(value,size)<1.1:
+        width = int(np.ptp(xs)) + 2
+        if not 0.90 < width / font_file(filename).stringWidth(value, size) < 1.1:
             return False
-        ink=cv2.dilate((area>65).astype(np.uint8),np.ones((3,3),np.uint8))
-        mask[y:y+22,x:right]=ink*255
-        baseline=y+int(ys.max())+1
-        added.append(Line(role,value,x+int(xs.min())-1,baseline,width,size,font=fontname))
-    Image.fromarray(cv2.inpaint(rgb,mask,3,cv2.INPAINT_TELEA)).save(path)
+        ink = cv2.dilate((area > 65).astype(np.uint8), np.ones((3, 3), np.uint8))
+        mask[y : y + 22, x:right] = ink * 255
+        baseline = y + int(ys.max()) + 1
+        added.append(
+            Line(
+                role, value, x + int(xs.min()) - 1, baseline, width, size, font=fontname
+            )
+        )
+    Image.fromarray(cv2.inpaint(rgb, mask, 3, cv2.INPAINT_TELEA)).save(path)
     lines.extend(added)
     return True
 
@@ -263,7 +319,7 @@ def typeset(rpc, plan, width, height, ww, hh, dpi):
             name=line.role,
             text=line.text,
             font=line.font or fontname,
-            fontStyle="Regular" if body or line.role=="Copyright" else "Bold",
+            fontStyle="Regular" if body or line.role == "Copyright" else "Bold",
             color=line.color,
             size=line.size * scale * 72 / dpi,
         )
@@ -285,7 +341,10 @@ def typeset(rpc, plan, width, height, ww, hh, dpi):
             raise ValueError(f"Schrift für {line.role} prüfen – unerwartete Laufweite.")
         cmd("type.setStyle", layer=layer, horizontalScale=100 * stretch)
         check = cmd("type.info", layer=layer)
-        if abs(check["lines"][0]["x1"] - line.width * scale) > 2 or len(check["lines"]) != 1:
+        if (
+            abs(check["lines"][0]["x1"] - line.width * scale) > 2
+            or len(check["lines"]) != 1
+        ):
             raise ValueError(f"Schriftbreite für {line.role} prüfen.")
     if fg:
         rpc(

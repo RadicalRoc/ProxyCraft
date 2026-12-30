@@ -1,4 +1,5 @@
 """Verify the composition at print scale before accepting an external illustration."""
+
 from PIL import Image
 from proxycraft.catalog import cv2, np
 
@@ -25,8 +26,12 @@ def alias_crop(image):
     colors = top.mean(axis=1)
     rule = (top.std(axis=1).max(axis=1) < 20) & (np.ptp(colors, axis=1) > 78)
     lines = np.flatnonzero(rule)
-    if not (2 <= len(lines) <= 5 and lines[0] >= 12 and lines[-1] <= 22
-            and np.all(np.diff(lines) == 1)):
+    if not (
+        2 <= len(lines) <= 5
+        and lines[0] >= 12
+        and lines[-1] <= 22
+        and np.all(np.diff(lines) == 1)
+    ):
         return image
     y = round((int(lines[-1]) + 3) * h / 232)
     x = round(w * y / (2 * h))
@@ -41,7 +46,9 @@ def png_crop(reference, scan):
     small = np.asarray(reference.convert("L"))
     if small.std() < 5:
         return None
-    response = cv2.matchTemplate(np.asarray(scan.convert("L")), small, cv2.TM_CCOEFF_NORMED)
+    response = cv2.matchTemplate(
+        np.asarray(scan.convert("L")), small, cv2.TM_CCOEFF_NORMED
+    )
     _, score, _, (x, y) = cv2.minMaxLoc(response)
     if score < 0.94:
         return None
@@ -54,8 +61,8 @@ def png_crop(reference, scan):
 
 def features(im):
     x = cv2.GaussianBlur(np.asarray(im.convert("L")), (3, 3), 0.7)
-    equ = cv2.createCLAHE(clipLimit=2., tileGridSize=(8, 8))
-    det = cv2.SIFT_create(nfeatures=3200, contrastThreshold=.015)
+    equ = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    det = cv2.SIFT_create(nfeatures=3200, contrastThreshold=0.015)
     points, d = det.detectAndCompute(equ.apply(x), None)
     if d is None:
         return [], None
@@ -67,27 +74,36 @@ def registration(ref, candidate):
     w, h = ref.size
     if candidate.width < w or candidate.height < h:
         return None
-    factor = min(1., 820 / max(candidate.size))
+    factor = min(1.0, 820 / max(candidate.size))
     size = tuple(max(1, round(d * factor)) for d in candidate.size)
     thumb = candidate.convert("L").resize(size, Image.Resampling.LANCZOS)
     a, da = features(ref)
     b, db = features(thumb)
     if da is None or db is None or len(db) < 2:
         return None
-    pairs = [p for p, q in cv2.BFMatcher().knnMatch(da, db, k=2) if p.distance < .79 * q.distance]
+    pairs = [
+        p
+        for p, q in cv2.BFMatcher().knnMatch(da, db, k=2)
+        if p.distance < 0.79 * q.distance
+    ]
     if len(pairs) < 25:
         return None
     src = np.float32([a[p.queryIdx].pt for p in pairs])
-    dst = np.float32([b[p.trainIdx].pt for p in pairs]) * np.divide(candidate.size, size)
+    dst = np.float32([b[p.trainIdx].pt for p in pairs]) * np.divide(
+        candidate.size, size
+    )
     m, ok = cv2.estimateAffine2D(src, dst, ransacReprojThreshold=3.0 / factor)
-    if m is None or ok.sum() < max(24, len(pairs) * .55):
+    if m is None or ok.sum() < max(24, len(pairs) * 0.55):
         return None
     points = src[ok.ravel() > 0]
-    if cv2.contourArea(cv2.convexHull(points)) < w * h * .22:
+    if cv2.contourArea(cv2.convexHull(points)) < w * h * 0.22:
         return None
     sx, sy = m[0, 0], m[1, 1]
-    if (min(sx, sy) < 1.10 or abs(sx / sy - 1) > .12 or
-            max(abs(m[0, 1]), abs(m[1, 0])) > .025 * sx):
+    if (
+        min(sx, sy) < 1.10
+        or abs(sx / sy - 1) > 0.12
+        or max(abs(m[0, 1]), abs(m[1, 0])) > 0.025 * sx
+    ):
         return None
     return m
 
@@ -106,36 +122,63 @@ def registered_art(ref, candidate, *, artist_original=False):
     w, h = ref.size
     flags = cv2.WARP_INVERSE_MAP
     pixels = np.asarray(candidate)
-    covered = cv2.warpAffine(np.ones(pixels.shape[:2], np.uint8), m, ref.size,
-                             flags=flags | cv2.INTER_NEAREST)
+    covered = cv2.warpAffine(
+        np.ones(pixels.shape[:2], np.uint8),
+        m,
+        ref.size,
+        flags=flags | cv2.INTER_NEAREST,
+    )
     mask = cv2.erode(covered, np.ones((13, 13), np.uint8)) > 0
-    if mask.mean() < .67:
+    if mask.mean() < 0.67:
         return None
-    sample = cv2.warpAffine(pixels, m, ref.size, flags=flags | cv2.INTER_LANCZOS4,
-                            borderMode=cv2.BORDER_REPLICATE)
-    images = [cv2.GaussianBlur(np.asarray(x), (13, 13), 2.5).astype("float32")
-              for x in (ref, sample)]
+    sample = cv2.warpAffine(
+        pixels,
+        m,
+        ref.size,
+        flags=flags | cv2.INTER_LANCZOS4,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    images = [
+        cv2.GaussianBlur(np.asarray(x), (13, 13), 2.5).astype("float32")
+        for x in (ref, sample)
+    ]
     g1, g2 = [cv2.cvtColor(x, cv2.COLOR_RGB2GRAY) for x in images]
     edges = [g - cv2.GaussianBlur(g, (0, 0), 6) for g in (g1, g2)]
     ncc, edge_score = corr(g1, g2, mask), corr(*edges, mask)
     delta = np.abs(images[0] - images[1])[mask]
     # Two faces can have nearly identical backgrounds. Check all matched pixels,
     # including areas without keypoints, and reject promotional overlays.
-    if not ((ncc >= .965 and edge_score >= .89 and delta.mean() < 22
-             and np.mean(delta.max(1) > 65) < .012) or
-            (artist_original and ncc >= .88 and edge_score >= .95 and delta.mean() < 38
-             and mask.all())):
+    if not (
+        (
+            ncc >= 0.965
+            and edge_score >= 0.89
+            and delta.mean() < 22
+            and np.mean(delta.max(1) > 65) < 0.012
+        )
+        or (
+            artist_original
+            and ncc >= 0.88
+            and edge_score >= 0.95
+            and delta.mean() < 38
+            and mask.all()
+        )
+    ):
         return None
-    if edges[1][mask].std() < .65 * edges[0][mask].std():
+    if edges[1][mask].std() < 0.65 * edges[0][mask].std():
         return None
-    scale = min(m[0, 0], m[1, 1], 4., 4000 / max(w, h))
+    scale = min(m[0, 0], m[1, 1], 4.0, 4000 / max(w, h))
     size = round(w * scale), round(h * scale)
     # SIFT measures point centres. Account for each half-pixel when resampling.
     transform = m.copy()
     transform[:, :2] *= np.divide(ref.size, size)
-    transform[:, 2] += (transform[:, :2] - m[:, :2]).sum(1) * .5
-    aligned = cv2.warpAffine(pixels, transform, size, flags=flags | cv2.INTER_LANCZOS4,
-                             borderMode=cv2.BORDER_REPLICATE)
+    transform[:, 2] += (transform[:, :2] - m[:, :2]).sum(1) * 0.5
+    aligned = cv2.warpAffine(
+        pixels,
+        transform,
+        size,
+        flags=flags | cv2.INTER_LANCZOS4,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
     partial = not bool(covered.all())
     # Match broad color/lighting to the print while keeping finer texture.
     # Feather only the overlap. There is no extrapolated or mirrored border.

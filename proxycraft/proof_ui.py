@@ -287,21 +287,20 @@ class Proof:
         )
         self.viewer.status(t("Preparing proof…", "Druckbild wird berechnet …"))
         existing = exported(self.ws, self.index, self.side)
-        self.source.configure(
-            text=(
-                t("Last export", "Letzter Export")
-                if existing
-                else t("900 ppi preview", "Vorschau mit 900 ppi")
-            )
-            + t(
-                "    ·    Scroll to zoom, drag to pan",
-                "    ·    Mausrad zum Zoomen, ziehen zum Verschieben",
-            )
+        tip = t(
+            "    ·    Scroll to zoom, drag to pan",
+            "    ·    Mausrad zum Zoomen, ziehen zum Verschieben",
         )
+        self.source.configure(text="")
         if self.next_task:
             self.next_task.cancel()
         future = self.next_task = self.ws.ui.app.pool.submit(
-            compare_face, row, self.side, self.ws.ui.options(), existing
+            compare_face,
+            row,
+            self.side,
+            self.ws.ui.options(),
+            existing,
+            with_source=True,
         )
 
         def done():
@@ -312,7 +311,9 @@ class Proof:
             elif future.exception():
                 self.viewer.status(tr(str(future.exception())), True)
             else:
-                self.viewer.show(future.result())
+                images, source = future.result()
+                self.source.configure(text=source + tip)
+                self.viewer.show(images)
 
         done()
 

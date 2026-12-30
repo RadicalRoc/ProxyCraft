@@ -1,0 +1,11 @@
+# Versions used for the Windows x64 release. Install into a clean Python 3.12 venv.
+-r ../requirements.txt
+Pillow==13.0.0
+numpy==2.3.5
+opencv-python-headless==4.14.0.94
+pypdf==6.21.4
+reportlab==4.5.1
+charset-normalizer==3.5.3
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pypdfium2==5.13.0

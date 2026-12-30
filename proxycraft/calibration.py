@@ -9,7 +9,6 @@ from PIL import Image, ImageCms
 from reportlab.lib import colors
 from reportlab.pdfgen.canvas import Canvas
 
-from proxycraft.catalog import np
 from proxycraft.i18n import t
 from proxycraft.media import Calibration
 from proxycraft.quality import printer_transform

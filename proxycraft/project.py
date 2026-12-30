@@ -41,9 +41,12 @@ class Project:
     pending: tuple = ()
     name: str = ""
 
-    def subset(self, indices):
-        # A partial run has its own compact sheet. Keep the project's reserved slots intact.
-        return tuple(replace(self.rows[i], slot=None) for i in indices)
+    def subset(self, indices, *, compact=False):
+        """A reprint keeps explicit positions unless the caller requests a compact layout."""
+        return tuple(
+            replace(self.rows[i], slot=None) if compact else self.rows[i]
+            for i in indices
+        )
 
 
 def canonical_link(value):
@@ -114,6 +117,13 @@ def _validate(data):
             if type(record[flag]) is not bool:
                 raise ValueError("Invalid flags")
         reason = record["reason"]
+        label = record["label"]
+        if (
+            not isinstance(label, str)
+            or not 1 <= len(label) <= 255
+            or re.search(r"[\\/\x00-\x1f]", label)
+        ):
+            raise ValueError("Invalid source label")
         if not isinstance(reason, str) or len(reason) > 4000:
             raise ValueError("Invalid reason")
         card = record["card"]
@@ -178,7 +188,7 @@ def save(path, project):
         records.append(
             dict(
                 source=source,
-                label=row.path.name[:200],
+                label=row.filename[:255],
                 card=row.card,
                 side=row.side,
                 reason=row.reason,
@@ -342,6 +352,7 @@ def _load(path, root):
                     slot=record["slot"],
                     locked=record["locked"],
                     second_locked=record["second_locked"],
+                    label=record["label"] if record["source"] is not None else "",
                     **{k: materialize(record[k], v) for k, v in FILES.items()},
                 )
             )

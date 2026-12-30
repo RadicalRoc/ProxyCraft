@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import re
 
 from proxycraft import __version__
-from proxycraft.catalog import HOME, ROOT, SETTINGS, face, locate
+from proxycraft.catalog import HOME, RENDER_FONTS, SETTINGS, face, font_path, locate
 from proxycraft.ledger import digest, file_id
 from proxycraft.quality import LIBRARY, identity
 
@@ -63,9 +63,9 @@ def render_key(card, side, art, options):
     if not template and options.standard_frames:
         template = locate(c, options.templates, standard=True)
     inputs = [_version(template), _version(CLI)]
-    inputs.extend(
-        _version(p) for p in sorted((ROOT / "fonts").glob("*")) if p.is_file()
-    )
+    # A portable build can load the same fonts from Windows that the source
+    # build finds in its checkout. Invalidate only when their contents change.
+    inputs.extend((name, file_id(font_path(name))) for name in RENDER_FONTS)
     if options.upscale != "off":
         folder = Path(SETTINGS.get("upscayl", "upscayl/resources"))
         inputs.append(_version(folder / "bin/upscayl-bin.exe"))
@@ -188,6 +188,26 @@ def store(key, png, layered, parts, record, root=None):
                 _discard(target)
             source.rename(target)
     trim(root=root)
+
+
+def preview(key, root=None):
+    """Return a verified previous output for proofing, without making another copy."""
+    folder = (root or CACHE) / key
+    with _LOCK:
+        try:
+            data = json.loads((folder / "metadata.json").read_text("utf-8"))
+            src = Path(data["output"])
+            if (
+                data["key"] != key
+                or src.suffix.lower() != ".png"
+                or not src.is_file()
+                or file_id(src) != data["checksums"][0]
+            ):
+                return None
+            os.utime(folder, None)
+            return src
+        except (OSError, ValueError, TypeError, KeyError, IndexError):
+            return None
 
 
 def reuse(key, png, layered, parts, record, root=None):

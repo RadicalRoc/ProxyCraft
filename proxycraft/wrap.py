@@ -76,12 +76,18 @@ def measures(text, runs):
     for run in runs:
         first, last = run["start"], run["end"]
         font = (
-            glyph if run.get("font") == "Proxyglyph" else italic if run.get("italic") else regular
+            glyph
+            if run.get("font") == "Proxyglyph"
+            else italic
+            if run.get("italic")
+            else regular
         )
         fonts[first:last] = [font] * (last - first)
     advances = [0.0]
     for font, char in zip(fonts, text):
-        advances.append(advances[-1] + (0 if char == "\n" else font.stringWidth(char, 1)))
+        advances.append(
+            advances[-1] + (0 if char == "\n" else font.stringWidth(char, 1))
+        )
     return advances
 
 
@@ -109,7 +115,9 @@ def match_lines(text, runs, rows):
             for j in range(start, len(words) - (len(rows) - i - 1)):
                 if j > start and text[words[j].start() - 1] == "\n":
                     break
-                width = (advances[words[j].end()] - advances[words[start].start()]) * size
+                width = (
+                    advances[words[j].end()] - advances[words[start].start()]
+                ) * size
                 error = (width - row.width) / max(200, row.width)
                 if error > 0.105:
                     break
@@ -139,12 +147,26 @@ def printing_plan(card, text, runs, *, exact=False):
         data = fetch(url, "png", 30 * 86400)
         with Image.open(io.BytesIO(data)) as pic:
             samples = []
-            for cutoff, punctuation in ((122, False), (84, False), (122, True), (84, True)):
-                rows = ink_rows(pic, "power" in card, cutoff,
-                                modal=card.get("layout") == "modal_dfc", punctuation=punctuation)
+            for cutoff, punctuation in (
+                (122, False),
+                (84, False),
+                (122, True),
+                (84, True),
+            ):
+                rows = ink_rows(
+                    pic,
+                    "power" in card,
+                    cutoff,
+                    modal=card.get("layout") == "modal_dfc",
+                    punctuation=punctuation,
+                )
                 if not rows or sum(row.width > 617 for row in rows) > len(rows) / 2:
                     continue
-                plan = match_lines(text, runs, rows) if exact else recover(text, runs, rows, card)
+                plan = (
+                    match_lines(text, runs, rows)
+                    if exact
+                    else recover(text, runs, rows, card)
+                )
                 if plan:
                     return plan
                 samples.append(rows)
@@ -164,10 +186,14 @@ def flavor_plan(card, text, rows):
     flavor = card.get("flavor_text", "")
     if not flavor or not text.endswith("\n" + flavor):
         return None
-    gaps = [i for i in range(1, len(rows)) if rows[i].baseline - rows[i - 1].baseline >= 53]
+    gaps = [
+        i for i in range(1, len(rows)) if rows[i].baseline - rows[i - 1].baseline >= 53
+    ]
     if len(gaps) != 1:
         return None
-    plan = match_lines(flavor, [dict(start=0, end=len(flavor), italic=True)], rows[gaps[0] :])
+    plan = match_lines(
+        flavor, [dict(start=0, end=len(flavor), italic=True)], rows[gaps[0] :]
+    )
     if plan and plan.pixels >= 26:
         return Plan(text[: -len(flavor)] + plan.text, plan.rows, plan.pixels, True)
     return None
@@ -199,12 +225,18 @@ def recover(text, runs, rows, card):
             continue
         delta = len(name) - (b - a)
         shifted = [
-            dict(r, start=r["start"] + delta, end=r["end"] + delta) if r["start"] >= b else r
+            dict(r, start=r["start"] + delta, end=r["end"] + delta)
+            if r["start"] >= b
+            else r
             for r in runs
         ]
         plan = match_lines(text[:a] + name + text[b:], shifted, rows)
         if plan and plan.text[a : a + len(name)] == name:
-            return Plan(plan.text[:a] + text[a:b] + plan.text[a + len(name) :], rows, plan.pixels)
+            return Plan(
+                plan.text[:a] + text[a:b] + plan.text[a + len(name) :],
+                rows,
+                plan.pixels,
+            )
     return None
 
 
@@ -212,7 +244,7 @@ def headline_fit(reference, info, kind, cmd, layer):
     """Match the Beleren outline against the actual printed title or type line.
     Coordinates below are in the 744 x 1040 trimmed reference, not PSD pixels.
     """
-    from proxycraft.catalog import ROOT, cv2
+    from proxycraft.catalog import font_path, cv2
 
     if len(info["lines"]) != 1 or len(info["runs"]) != 1 or len(info["text"]) < 3:
         return None
@@ -237,7 +269,7 @@ def headline_fit(reference, info, kind, cmd, layer):
     # Use PhotoCraft's shaped positions, including kerning. The default
     # Pillow layout engine on Windows may not have HarfBuzz available.
     font = ImageFont.truetype(
-        str(ROOT / "fonts" / "BelerenProxy-Bold.ttf"),
+        str(font_path("BelerenProxy-Bold.ttf")),
         round(style["size_pt"] * info["pxPerPt"] * d * style["vertical_scale"]),
     )
 
@@ -247,7 +279,11 @@ def headline_fit(reference, info, kind, cmd, layer):
     for i, char in enumerate(info["text"]):
         caret = cmd("type.caret", layer=layer, index=i)["segment"][0][0]
         draw.text(
-            (40 + (caret - left) / ratio, 40 + y - top), char, font=font, fill=255, anchor="ls"
+            (40 + (caret - left) / ratio, 40 + y - top),
+            char,
+            font=font,
+            fill=255,
+            anchor="ls",
         )
     if not mask.getbbox():
         return None
@@ -282,7 +318,11 @@ def fit_headline(cmd, layer, info, card, kind, limit):
             if pic.width < 600 or abs(pic.width / pic.height - 744 / 1040) > 0.008:
                 return False
             gray = np.asarray(pic.convert("L").resize((744, 1040)))
-            ref = gray if card.get("layout") == "modal_dfc" and card.get("_side") else 255 - gray
+            ref = (
+                gray
+                if card.get("layout") == "modal_dfc" and card.get("_side")
+                else 255 - gray
+            )
         fit = headline_fit(ref, info, kind, cmd, layer)
     except (OSError, ValueError):
         return False
@@ -292,7 +332,12 @@ def fit_headline(cmd, layer, info, card, kind, limit):
     style = info["runs"][0]["style"]
     h = style["horizontal_scale"] * 100
     vertical = style["vertical_scale"] * 100
-    cmd("type.setStyle", layer=layer, horizontalScale=h * sx, verticalScale=vertical * sy)
+    cmd(
+        "type.setStyle",
+        layer=layer,
+        horizontalScale=h * sx,
+        verticalScale=vertical * sy,
+    )
     new = cmd("type.info", layer=layer)
     x0, y0, x1, y1 = new["bounds"]
     dx = round(144 + 4 * u - x0)
@@ -367,7 +412,12 @@ def apply_plan(cmd, body, plan, runs, box, creature):
         dx = round(144 + 4 * 65 - x - a * lines[0]["x0"])
         # The 88 mm trim starts at y=141.5. ink_rows includes the
         # antialiased edge below the visual baseline in a 1040 px scan.
-        dy = round(141.5 + 4157 / 1040 * (rows[0].baseline - 0.5) - y - d * lines[0]["baseline"])
+        dy = round(
+            141.5
+            + 4157 / 1040 * (rows[0].baseline - 0.5)
+            - y
+            - d * lines[0]["baseline"]
+        )
         dx = min(dx, round(bx + bw - 36 - x1))
         if x0 + dx < bx + 6 or y1 - y0 > bh - 28:
             continue
@@ -375,7 +425,9 @@ def apply_plan(cmd, body, plan, runs, box, creature):
         if creature:
             for line in lines:
                 if x + dx + a * line["x1"] > 2420:
-                    dy = min(dy, round(3828 - y - d * (line["baseline"] + line["descent"])))
+                    dy = min(
+                        dy, round(3828 - y - d * (line["baseline"] + line["descent"]))
+                    )
         if y0 + dy < by + 10:
             dy = round(by + 10 - y0)
         if creature and any(

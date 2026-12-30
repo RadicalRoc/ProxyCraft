@@ -15,16 +15,68 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 from proxycraft import __version__ as VERSION
+
 USER_AGENT = f"ProxyCraft/{VERSION} (github.com/RadicalRoc/ProxyCraft)"
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ProxyshopPhotoCraft"
 CONFIG = HOME / "settings.json"
-if (HOME / "addons312").is_dir() and sys.version_info[:2] == (3, 12):
+if (
+    not getattr(sys, "frozen", False)
+    and (HOME / "addons312").is_dir()
+    and sys.version_info[:2] == (3, 12)
+    and sys.prefix == sys.base_prefix
+):
     sys.path.append(str(HOME / "addons312"))
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-SETTINGS = json.loads(CONFIG.read_text("utf8")) if CONFIG.exists() else {}
+try:
+    SETTINGS = json.loads(CONFIG.read_text("utf-8-sig")) if CONFIG.exists() else {}
+    if not isinstance(SETTINGS, dict):
+        SETTINGS = {}
+except (OSError, ValueError):
+    SETTINGS = {}
+APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) else ROOT
+DEFAULT_OUTPUT = (
+    Path.home() / "Documents" / "ProxyCraft"
+    if getattr(sys, "frozen", False)
+    else ROOT / "out"
+)
+
+RENDER_FONTS = (
+    "BelerenProxy-Bold.ttf",
+    "Beleren Small Caps.ttf",
+    "PlantinMTProRg.TTF",
+    "PlantinMTProRgIt.TTF",
+    "PlantinMTProBold.TTF",
+    "PlantinMTProSemiBdIt.TTF",
+    "Gotham-Medium.otf",
+    "Proxyglyph.ttf",
+    "mana.ttf",
+    "MagictheGathering.TTF",
+    "Matrix-Bold.ttf",
+)
+
+
+def font_path(filename, folder=None):
+    """Find a user-supplied font by exact filename. Never substitute arbitrary typefaces."""
+    location = folder if folder is not None else SETTINGS.get("fonts")
+    roots = [Path(location)] if location else []
+    roots.extend((APP_DIR / "fonts", ROOT / "fonts", HOME / "fonts"))
+    if os.name == "nt":
+        roots.extend(
+            (
+                Path(os.getenv("LOCALAPPDATA", Path.home()))
+                / "Microsoft/Windows/Fonts",
+                Path(os.getenv("WINDIR", "C:/Windows")) / "Fonts",
+            )
+        )
+    return next(
+        (root / filename for root in roots if (root / filename).is_file()),
+        roots[0] / filename,
+    )
+
+
 INDEX = HOME / "card_index.npz"
 INDEX_URL = (
     "https://raw.githubusercontent.com/KarimLeexz/ManaMesh/"
@@ -89,8 +141,14 @@ def api(path):
 
 
 def printing(code, number, language="en"):
-    code, number, language = code.strip().lower(), number.strip(), language.strip().lower()
-    if not re.fullmatch(r"[a-z0-9]{2,8}", code) or not re.fullmatch(r"[\w★+-]{1,14}", number):
+    code, number, language = (
+        code.strip().lower(),
+        number.strip(),
+        language.strip().lower(),
+    )
+    if not re.fullmatch(r"[a-z0-9]{2,8}", code) or not re.fullmatch(
+        r"[\w★+-]{1,14}", number
+    ):
         raise ValueError("Set und Sammlernummer prüfen.")
     if language not in ("de", "en"):
         raise ValueError("Sprache muss de oder en sein.")
@@ -104,7 +162,11 @@ def printing(code, number, language="en"):
         if number == number.lower() or getattr(exc.__cause__, "code", None) != 404:
             raise
         card = api(f"/cards/{code}/{quote(number.lower())}/{language}")
-    if (card["set"], card["collector_number"].lower(), card["lang"]) != (code, number.lower(), language):
+    if (card["set"], card["collector_number"].lower(), card["lang"]) != (
+        code,
+        number.lower(),
+        language,
+    ):
         raise ValueError("Die angeforderte Ausgabe ist nicht verfügbar.")
     return card
 
@@ -151,7 +213,9 @@ TOKEN_ALIASES = {
 def token_query(text):
     """Distinguish a request for a token from a card with the same name."""
     name = text.strip().replace('"', "")
-    match = re.fullmatch(rf"{TOKEN_WORD}[\s:–-]+(.+)|(.+?)[\s:–-]+{TOKEN_WORD}", name, re.I)
+    match = re.fullmatch(
+        rf"{TOKEN_WORD}[\s:–-]+(.+)|(.+?)[\s:–-]+{TOKEN_WORD}", name, re.I
+    )
     if match:
         name = (match[1] or match[2]).strip()
     return name, bool(match)
@@ -237,7 +301,9 @@ def search(name, lang):
             # Offline, earlier versions may have cached only the regular query.
             cards = _prints(query)
         regular = [
-            c for c in cards if c.get("layout") not in TOKEN_LAYOUTS | {"art_series", "front_card"}
+            c
+            for c in cards
+            if c.get("layout") not in TOKEN_LAYOUTS | {"art_series", "front_card"}
         ]
         tokens = _tokens(cards, name)
         themes = [c for c in cards if c.get("layout") == "front_card"]
@@ -246,14 +312,20 @@ def search(name, lang):
     if explicit or lang != "en" or alias != name:
         for language in dict.fromkeys((lang, "en")):
             key = alias if language == "en" else name
-            tokens = _tokens(_prints(f'!"{key}" t:token lang:{language} game:paper'), key)
+            tokens = _tokens(
+                _prints(f'!"{key}" t:token lang:{language} game:paper'), key
+            )
             if tokens:
                 return tokens
     if explicit:
-        raise ValueError("Kein passender Spielstein gefunden. Englischen Token-Namen prüfen.")
+        raise ValueError(
+            "Kein passender Spielstein gefunden. Englischen Token-Namen prüfen."
+        )
     resolved = api("/cards/named?" + urlencode({"fuzzy": name}))
     if resolved["name"].casefold() != name.casefold():
-        cards = _prints("oracleid:" + resolved["oracle_id"] + f" lang:{lang} game:paper")
+        cards = _prints(
+            "oracleid:" + resolved["oracle_id"] + f" lang:{lang} game:paper"
+        )
         if cards:
             return cards
     raise ValueError("Keine Papierausgabe gefunden.")
@@ -266,7 +338,9 @@ def match_token(path, cards):
     def thumbnail(source):
         with Image.open(source) as image:
             image.draft("RGB", (980, 1360))
-            return np.asarray(image.convert("RGB").resize((488, 680)), dtype=np.int16)[6:-6, 6:-6]
+            return np.asarray(image.convert("RGB").resize((488, 680)), dtype=np.int16)[
+                6:-6, 6:-6
+            ]
 
     def ref(c):
         return face(c, c.get("_token_side", 0))
@@ -287,7 +361,9 @@ def match_token(path, cards):
         if best > 6:
             return None
         art = ref(card).get("illustration_id")
-        related = [c for c in tokens[8:] if art and ref(c).get("illustration_id") == art]
+        related = [
+            c for c in tokens[8:] if art and ref(c).get("illustration_id") == art
+        ]
         if len(related) > 4:
             return None
         matches.extend(score(c) for c in related)
@@ -320,7 +396,8 @@ def index():
         raise ValueError("Unerwarteter Bildindex.")
     with np.load(INDEX, allow_pickle=False) as raw:
         return {
-            key: raw[key] for key in ("hashes", "sets", "numbers", "names", "faces", "scryfall_ids")
+            key: raw[key]
+            for key in ("hashes", "sets", "numbers", "names", "faces", "scryfall_ids")
         }
 
 
@@ -420,12 +497,24 @@ def resolve(name, art, lang="en"):
     if found and found.get("layout") == "front_card":
         for c in cards:
             if c.get("id") == found.get("id"):
-                return [c] + [other for other in cards if other is not c], 0, "Artwork zugeordnet"
+                return (
+                    [c] + [other for other in cards if other is not c],
+                    0,
+                    "Artwork zugeordnet",
+                )
     if cards[0].get("layout") in TOKEN_LAYOUTS:
-        return cards, cards[0].get("_token_side", 0), f"{len(cards)} Ausgaben · Spielsteine zuerst"
+        return (
+            cards,
+            cards[0].get("_token_side", 0),
+            f"{len(cards)} Ausgaben · Spielsteine zuerst",
+        )
     if found and found.get("oracle_id") == cards[0].get("oracle_id"):
         artwork = face(found, side).get("illustration_id")
-        same = [c for c in cards if artwork and face(c, side).get("illustration_id") == artwork]
+        same = [
+            c
+            for c in cards
+            if artwork and face(c, side).get("illustration_id") == artwork
+        ]
         if same:
             same.sort(
                 key=lambda c: (
@@ -476,14 +565,16 @@ def template_spec(c):
         and not effects
         and c.get("border_color") == "black"
         and not c.get("full_art")
-        and len(c.get("printed_text", c.get("oracle_text", "")).strip().splitlines()) in (3, 4)
+        and len(c.get("printed_text", c.get("oracle_text", "")).strip().splitlines())
+        in (3, 4)
     ):
         return "pw"
     if (
         c.get("border_color") in ("borderless", "silver", "gold", "white")
         or c.get("full_art")
         or c.get("textless")
-        or effects & {"showcase", "inverted", "enchantment", "shatteredglass", "nyxtouched"}
+        or effects
+        & {"showcase", "inverted", "enchantment", "shatteredglass", "nyxtouched"}
         or any(t in kind for t in ("Planeswalker", "Battle", "Saga", "Class —"))
     ):
         return "reference"
@@ -517,10 +608,16 @@ def template_spec(c):
 
 def standard_frame(card):
     """Only conventional rules boxes can be set on an alternate PSD."""
-    if card.get("textless") or card.get("_raster") or not (card.get("image_uris") or {}).get("art_crop"):
+    if (
+        card.get("textless")
+        or card.get("_raster")
+        or not (card.get("image_uris") or {}).get("art_crop")
+    ):
         return None
     kind = card.get("type_line") or ""
-    if not kind or any(t in kind for t in ("Planeswalker", "Battle", "Saga", "Class —")):
+    if not kind or any(
+        t in kind for t in ("Planeswalker", "Battle", "Saga", "Class —")
+    ):
         return None
     if card.get("layout") == "normal" and not card.get("card_faces"):
         return "normal"
@@ -536,7 +633,7 @@ def locate(card, folder=None, *, standard=False):
         return None
     roots = [Path(folder)] if folder else []
     roots.extend(Path(p) for p in SETTINGS.get("templates", []))
-    roots += [ROOT / "templates"]
+    roots += [APP_DIR / "templates", ROOT / "templates", HOME / "templates"]
     for root in roots:
         path = root / (spec + ".psd")
         if path.is_file():
@@ -555,7 +652,9 @@ def edition_kind(c):
 
 
 def label(c):
-    prefix = f"{edition_kind(c)} · {c.get('lang', '').upper()} · " if edition_kind(c) else ""
+    prefix = (
+        f"{edition_kind(c)} · {c.get('lang', '').upper()} · " if edition_kind(c) else ""
+    )
     return (
         prefix
         + f"{c['set'].upper()} {c['collector_number']}  ·  {c.get('set_name', '')}  ·  {c.get('released_at', '')}"
@@ -608,4 +707,9 @@ def type_label(c):
             if head == "Planeswalker"
             else "Legendäre "
         )
-    return prefix + words.get(head, head) + sep + " ".join(words.get(t, t) for t in sub.split())
+    return (
+        prefix
+        + words.get(head, head)
+        + sep
+        + " ".join(words.get(t, t) for t in sub.split())
+    )

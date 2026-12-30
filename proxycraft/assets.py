@@ -5,7 +5,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from proxycraft.quality import auto_needed,select,source_line
+from proxycraft.quality import auto_needed, select, source_line
 from proxycraft.catalog import SETTINGS, api, cv2, fetch, np
 
 import resvg_py
@@ -30,12 +30,20 @@ def symbol(card, dest):
     if code in {"lea", "leb", "2ed", "3ed", "4ed", "5ed"}:
         return None
     rarity = card.get("rarity", "common")
-    letter = {"rare": "R", "mythic": "M", "uncommon": "U", "special": "T"}.get(rarity, "C")
-    path = Path(SETTINGS.get("symbols", "src/img/symbols/set")) / code.upper() / (letter + ".svg")
+    letter = {"rare": "R", "mythic": "M", "uncommon": "U", "special": "T"}.get(
+        rarity, "C"
+    )
+    path = (
+        Path(SETTINGS.get("symbols", "src/img/symbols/set"))
+        / code.upper()
+        / (letter + ".svg")
+    )
     if path.is_file():
         source = path.read_text("utf-8-sig")
     else:
-        source = fetch(api("/sets/" + code)["icon_svg_uri"], "svg", 30 * 86400).decode("utf-8-sig")
+        source = fetch(api("/sets/" + code)["icon_svg_uri"], "svg", 30 * 86400).decode(
+            "utf-8-sig"
+        )
     vector = resvg_py.svg_to_bytes(svg_string=source, width=660, skip_system_fonts=True)
     with Image.open(io.BytesIO(vector)) as im:
         icon = im.convert("RGBA")
@@ -90,13 +98,13 @@ def symbol(card, dest):
 def artwork(card, art, dest, mode, dpi, progress, *, online=True, extracted=None):
     if not art:
         progress("Illustration und Ausschnitt prüfen …")
-        image,source=select(card,online,extracted)
-        progress(source_line(image.size,source))
-        art=dest/"artwork.png"
-        image.save(art,compress_level=2)
+        image, source = select(card, online, extracted)
+        progress(source_line(image.size, source))
+        art = dest / "artwork.png"
+        image.save(art, compress_level=2)
     elif card.get("name"):
         with Image.open(art) as own:
-            progress(source_line(ImageOps.exif_transpose(own).size,"Eigene Datei"))
+            progress(source_line(ImageOps.exif_transpose(own).size, "Eigene Datei"))
     with Image.open(art) as im:
         oriented = im.getexif().get(274, 1) != 1
         if oriented or card.get("_crop") or im.format not in ("JPEG", "PNG", "WEBP"):
@@ -104,12 +112,15 @@ def artwork(card, art, dest, mode, dpi, progress, *, online=True, extracted=None
             im = ImageOps.exif_transpose(im).convert("RGB")
             if card.get("_crop"):
                 from proxycraft.style import checked_crop
+
                 crop = checked_crop(card["_crop"])
-                im = im.crop(tuple(round(size * x) for size, x in zip(im.size * 2, crop)))
-                progress(source_line(im.size,"Ausschnitt"))
+                im = im.crop(
+                    tuple(round(size * x) for size, x in zip(im.size * 2, crop))
+                )
+                progress(source_line(im.size, "Ausschnitt"))
             im.save(art)
         w, h = im.size
-    if mode == "off" or (mode == "auto" and not auto_needed((w,h),dpi)):
+    if mode == "off" or (mode == "auto" and not auto_needed((w, h), dpi)):
         return art
     resources = Path(SETTINGS.get("upscayl", "upscayl/resources"))
     exe = resources / "bin/upscayl-bin.exe"
@@ -175,7 +186,9 @@ def reference(card, dest):
     # Keep square black bleed even if the source uses transparent/white rounded corners.
     mask = Image.new("L", rgba.size, 0)
     ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, rgba.width - 1, rgba.height - 1), radius=round(0.044 * rgba.width), fill=255
+        (0, 0, rgba.width - 1, rgba.height - 1),
+        radius=round(0.044 * rgba.width),
+        fill=255,
     )
     matte = Image.new("RGBA", rgba.size, "black")
     matte.alpha_composite(rgba)
@@ -200,11 +213,16 @@ def art_window(card, ref):
     b, db = sift.detectAndCompute(large, None)
     if da is None or db is None or len(db) < 2:
         return None
-    pairs = [m for m, n in cv2.BFMatcher().knnMatch(da, db, k=2) if m.distance < 0.68 * n.distance]
+    pairs = [
+        m
+        for m, n in cv2.BFMatcher().knnMatch(da, db, k=2)
+        if m.distance < 0.68 * n.distance
+    ]
     if len(pairs) < 18:
         return None
     matrix, good = cv2.estimateAffinePartial2D(
-        np.float32([a[m.queryIdx].pt for m in pairs]), np.float32([b[m.trainIdx].pt for m in pairs])
+        np.float32([a[m.queryIdx].pt for m in pairs]),
+        np.float32([b[m.trainIdx].pt for m in pairs]),
     )
     if matrix is None or good.sum() < 16 or abs(matrix[1, 0]) > 0.01:
         return None

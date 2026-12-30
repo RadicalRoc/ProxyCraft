@@ -59,9 +59,16 @@ def _spec(name, quantity=1, code="", number="", uid="", lang="", **options):
     number = "" if number is None else str(number).strip()
     if not name or len(name) > 250 or "://" in name:
         raise ValueError("Kartennamen prüfen.")
-    if not re.fullmatch(r"[0-9]{1,4}", str(quantity)) or not 1 <= int(quantity) <= MAX_COPIES:
-        raise ValueError(f"Ungültige Anzahl für {name}. Erlaubt sind 1 bis {MAX_COPIES}.")
-    if (number and not code and not uid) or (code and not re.fullmatch(r"[a-z0-9]{2,8}", code)):
+    if (
+        not re.fullmatch(r"[0-9]{1,4}", str(quantity))
+        or not 1 <= int(quantity) <= MAX_COPIES
+    ):
+        raise ValueError(
+            f"Ungültige Anzahl für {name}. Erlaubt sind 1 bis {MAX_COPIES}."
+        )
+    if (number and not code and not uid) or (
+        code and not re.fullmatch(r"[a-z0-9]{2,8}", code)
+    ):
         raise ValueError(f"Setcode für {name} prüfen.")
     if uid:
         try:
@@ -128,12 +135,15 @@ def _section(name):
 
 def _text_card(line, section):
     # Archidekt categories, Moxfield foil/commander tags and free-form notes.
-    line = re.split(r"\s+(?:#|!Commander\b|!Sideboard\b)", line, maxsplit=1, flags=re.IGNORECASE)[
-        0
-    ].strip()
+    line = re.split(
+        r"\s+(?:#|!Commander\b|!Sideboard\b)", line, maxsplit=1, flags=re.IGNORECASE
+    )[0].strip()
     declared = re.search(r"\s+\[(de|en)\](?=\s|$)", line, re.IGNORECASE)
     line = re.sub(
-        r"(?:\s+(?:\*[A-Za-z]+\*|\[[^\]]+\]|\(foil\)|\^[^^]*\^))+$", "", line, flags=re.IGNORECASE
+        r"(?:\s+(?:\*[A-Za-z]+\*|\[[^\]]+\]|\(foil\)|\^[^^]*\^))+$",
+        "",
+        line,
+        flags=re.IGNORECASE,
     )
     if re.match(r"^[-+]\d+(?:x)?\s+", line, re.IGNORECASE):
         raise ValueError("Anzahl bitte als positive ganze Zahl angeben.")
@@ -186,7 +196,9 @@ def parse_text(value, sideboard=False, tokens=False):
             group = _section(prefix[1]) or "main"
             line = prefix[2].strip()
         category = re.search(r"\s+\[([^\]]+)\]", line)
-        if category and not re.fullmatch(r"[a-z0-9]+:[\w★+-]+", category[1], re.IGNORECASE):
+        if category and not re.fullmatch(
+            r"[a-z0-9]+:[\w★+-]+", category[1], re.IGNORECASE
+        ):
             first = category[1].split(",")[0]
             group = _section(first.split("{")[0]) or group
             if "{nodeck}" in first.casefold() and group not in {"side", "tokens"}:
@@ -214,13 +226,19 @@ def deck_endpoint(value):
     parts = urlsplit(raw)
     host = parts.netloc.lower().removeprefix("www.")
     match = re.fullmatch(r"/decks/([A-Za-z0-9_-]{1,80})(?:/[^?#\s]*)?", parts.path)
-    if parts.scheme == "https" and match and not any(c.isspace() for c in value.strip()):
+    if (
+        parts.scheme == "https"
+        and match
+        and not any(c.isspace() for c in value.strip())
+    ):
         uid = match[1]
         if host == "archidekt.com" and uid.isdecimal():
             return "Archidekt", f"https://archidekt.com/api/decks/{uid}/"
         if host == "moxfield.com":
             return "Moxfield", f"https://api2.moxfield.com/v3/decks/all/{uid}"
-    raise ValueError("Bitte einen Archidekt- oder Moxfield-Decklink mit /decks/ eingeben.")
+    raise ValueError(
+        "Bitte einen Archidekt- oder Moxfield-Decklink mit /decks/ eingeben."
+    )
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -246,7 +264,9 @@ def download(service, endpoint):
         if exc.code == 429:
             reason = "Zu viele Anfragen. Bitte später erneut versuchen."
         elif exc.code in (401, 403, 404):
-            reason = "Deck privat, nicht gefunden oder Zugriff abgelehnt. Freigabe prüfen."
+            reason = (
+                "Deck privat, nicht gefunden oder Zugriff abgelehnt. Freigabe prüfen."
+            )
         else:
             reason = "Deck momentan nicht erreichbar."
         raise ValueError(f"{service} (HTTP {exc.code}) · {reason} {FALLBACK}") from exc
@@ -273,8 +293,12 @@ def _online_card(service, group, row):
         code = card.get("set")
         number = card.get("cn", card.get("collector_number"))
     if not uid and not (code and number is not None and str(number).strip()):
-        raise ValueError(f"{service} liefert keine eindeutige Ausgabe für {name}. {FALLBACK}")
-    return _spec(name, row["quantity"], code, number, uid, lang, section=group, source=service)
+        raise ValueError(
+            f"{service} liefert keine eindeutige Ausgabe für {name}. {FALLBACK}"
+        )
+    return _spec(
+        name, row["quantity"], code, number, uid, lang, section=group, source=service
+    )
 
 
 def _moxfield_tokens(data, items):
@@ -313,7 +337,9 @@ def parse_online(service, data, sideboard=False, tokens=False):
                 _moxfield_tokens(data, result)
         elif service == "Archidekt":
             excluded = {
-                c["name"] for c in data.get("categories", []) if c.get("includedInDeck") is False
+                c["name"]
+                for c in data.get("categories", [])
+                if c.get("includedInDeck") is False
             }
             groups = {"commander": [], "main": [], "side": [], "tokens": []}
             for row in data["cards"]:
@@ -335,7 +361,9 @@ def parse_online(service, data, sideboard=False, tokens=False):
                     continue
                 else:
                     group = (
-                        "commander" if any(c.casefold() == "commander" for c in names) else "main"
+                        "commander"
+                        if any(c.casefold() == "commander" for c in names)
+                        else "main"
                     )
                 groups[group].append(_online_card(service, group, row))
             result = [item for section in groups.values() for item in section]
@@ -348,7 +376,9 @@ def parse_online(service, data, sideboard=False, tokens=False):
 
 def read_deck(value, sideboard=False, tokens=False):
     value = value.strip()
-    if re.match(r"^(?:\w+://|(?:www\.)?(?:moxfield|archidekt)\.com/)", value, re.IGNORECASE):
+    if re.match(
+        r"^(?:\w+://|(?:www\.)?(?:moxfield|archidekt)\.com/)", value, re.IGNORECASE
+    ):
         service, endpoint = deck_endpoint(value)
         return parse_online(service, download(service, endpoint), sideboard, tokens)
     return parse_text(value, sideboard, tokens)
@@ -374,15 +404,20 @@ def _verify(spec, card, lang=None):
         or (spec.code and spec.code != card.get("set"))
         or (
             spec.number
-            and spec.number.casefold() != str(card.get("collector_number", "")).casefold()
+            and spec.number.casefold()
+            != str(card.get("collector_number", "")).casefold()
         )
         or (lang and lang != card.get("lang"))
     ):
         raise ValueError(f"Abweichende Druckversion für {spec.name} {spec.edition}.")
     if _key(spec.name) not in _names(card):
-        raise ValueError(f"Ausgabe gehört zu „{card.get('name')}“. Kartennamen und Set prüfen.")
+        raise ValueError(
+            f"Ausgabe gehört zu „{card.get('name')}“. Kartennamen und Set prüfen."
+        )
     faces = card.get("card_faces") or []
-    if not card.get("image_uris") and not (faces and all(f.get("image_uris") for f in faces)):
+    if not card.get("image_uris") and not (
+        faces and all(f.get("image_uris") for f in faces)
+    ):
         raise ValueError("Für diese Ausgabe fehlt die Bildreferenz.")
     return card
 
@@ -409,7 +444,9 @@ def gallery_prints(spec, language):
     cards = search(spec.name, spec.lang or language)
     if not spec.code:
         return cards
-    filtered = [c for c in cards if c.get("set") == spec.code and _key(spec.name) in _names(c)]
+    filtered = [
+        c for c in cards if c.get("set") == spec.code and _key(spec.name) in _names(c)
+    ]
     if not filtered:
         raise ValueError(f"Keine passende Ausgabe in {spec.code.upper()} gefunden.")
     return filtered
@@ -441,7 +478,9 @@ def resolve_card(spec, language="en"):
         if _key(spec.name) in _names(c) and (not spec.code or c.get("set") == spec.code)
     ]
     if not candidates:
-        raise ValueError("Keine passende Druckversion gefunden. Name, Sprache und Set prüfen.")
+        raise ValueError(
+            "Keine passende Druckversion gefunden. Name, Sprache und Set prüfen."
+        )
     if spec.code and len({c.get("id") for c in candidates}) > 1:
         raise ValueError(
             "Mehrere Ausgaben im selben Set. Sammlernummer ergänzen oder Motiv auswählen."
@@ -491,11 +530,15 @@ def snapshot(matches, root=None):
             if not card:
                 label = "Ausgabe wählen · " + (match.error or "Druck nicht gefunden")
             data = dict(
-                card or {"name": spec.name}, _proxycraft_side=match.side, _proxycraft_source=label
+                card or {"name": spec.name},
+                _proxycraft_side=match.side,
+                _proxycraft_source=label,
             )
             for _ in range(spec.quantity):
                 filename = f"{len(entries) + 1:04} - {title}.json"
-                (Path(tmp) / filename).write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+                (Path(tmp) / filename).write_text(
+                    json.dumps(data, ensure_ascii=False), "utf-8"
+                )
                 entries.append(Entry(dest / filename, card, match.side, reason=label))
         Path(tmp).rename(dest)
     return entries
@@ -517,7 +560,10 @@ def export_text(entries):
             or entry.locked
             or entry.second_locked
             or card.get("_type_adjust")
-            or any(f.get("_custom_text") or f.get("_type_adjust") for f in card.get("card_faces", []))
+            or any(
+                f.get("_custom_text") or f.get("_type_adjust")
+                for f in card.get("card_faces", [])
+            )
             or entry.direct
             or entry.side
             or card.get("_custom_text")

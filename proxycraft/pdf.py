@@ -3,7 +3,7 @@
 import io
 from functools import lru_cache
 
-from proxycraft.catalog import ROOT
+from proxycraft.catalog import font_path
 from proxycraft.sheets import DiskImage, MM, Name, encode_image
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import DecodedStreamObject, DictionaryObject, RectangleObject
@@ -26,7 +26,7 @@ FONTS = {
 
 @lru_cache(maxsize=24)
 def font_file(filename):
-    face = TTFont("PS-" + filename, str(ROOT / "fonts" / filename))
+    face = TTFont("PS-" + filename, str(font_path(filename)))
     pdfmetrics.registerFont(face)
     return face
 
@@ -36,7 +36,9 @@ def typeface(style):
     if family == "plantin mt pro":
         bold = style["weight"] >= 600
         if style["italic"]:
-            return font_file("PlantinMTProSemiBdIt.TTF" if bold else "PlantinMTProRgIt.TTF")
+            return font_file(
+                "PlantinMTProSemiBdIt.TTF" if bold else "PlantinMTProRgIt.TTF"
+            )
         return font_file("PlantinMTProBold.TTF" if bold else "PlantinMTProRg.TTF")
     if family not in FONTS:
         raise ValueError(f"Schrift {family}")
@@ -60,7 +62,11 @@ def is_symbol(style):
 def layout(cmd, layer, data):
     """Validate a complete layer before hiding any of its source pixels."""
     a, b, c, d, x, y = data["transform"]
-    if abs(b) + abs(c) > 0.0001 or min(a, d) <= 0 or data["orientation"] != "Horizontal":
+    if (
+        abs(b) + abs(c) > 0.0001
+        or min(a, d) <= 0
+        or data["orientation"] != "Horizontal"
+    ):
         raise ValueError("gedrehte Schrift")
     unit = data["pxPerPt"]
     spans = []
@@ -108,7 +114,9 @@ def layout(cmd, layer, data):
             first = 0
             for j, current in enumerate(faces, 1):
                 if j == len(faces) or faces[j] is not current:
-                    spans.append((current, string[first:j], xs[first:j], baseline, sx, sy, rgb))
+                    spans.append(
+                        (current, string[first:j], xs[first:j], baseline, sx, sy, rgb)
+                    )
                     first = j
     return spans
 
@@ -140,7 +148,7 @@ def write_span(canvas, font, string, xs, baseline, sx, sy, rgb):
         offset += len(encoded)
 
 
-def capture(rpc, dest, icon, progress, *, name_mask=None,color_transform=None):
+def capture(rpc, dest, icon, progress, *, name_mask=None, color_transform=None):
     """Run after saving the project and PNG. Only the private session is changed."""
     doc = rpc("doc.inspect")
     w, h = doc["width"], doc["height"]
@@ -198,9 +206,12 @@ def capture(rpc, dest, icon, progress, *, name_mask=None,color_transform=None):
         for span in spans:
             if color_transform is not None:
                 from PIL import Image, ImageCms
-                pixel=Image.new("RGB",(1,1),tuple(round(channel*255) for channel in span[-1]))
-                color=ImageCms.applyTransform(pixel,color_transform).getpixel((0,0))
-                span=(*span[:-1],tuple(channel/255 for channel in color))
+
+                pixel = Image.new(
+                    "RGB", (1, 1), tuple(round(channel * 255) for channel in span[-1])
+                )
+                color = ImageCms.applyTransform(pixel, color_transform).getpixel((0, 0))
+                span = (*span[:-1], tuple(channel / 255 for channel in color))
             write_span(canvas, *span)
         if clip_name:
             canvas.restoreState()

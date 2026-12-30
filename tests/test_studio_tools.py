@@ -70,6 +70,16 @@ class TestProofer(unittest.TestCase):
         self.assertEqual(visible_box((0, 0), 1), (0, 0, 1, 1))
         self.assertEqual(visible_box((1, -1), 10), (0.875, 0, 1, 0.125))
 
+    def test_token_scan_ignores_art_and_low_type_line(self):
+        source = block([347, 221], dy=116)
+        changed = source.copy()
+        ImageDraw.Draw(changed).rectangle((63, 690, 680, 745), fill="black")
+        card = dict(face_data(), layout="token", oracle_text="Sample")
+        report = audit(source, changed, card)
+        self.assertTrue(report.clear)
+        self.assertEqual(len(report.proof.rows), 2)
+        self.assertIn("empty", audit(source, changed, dict(card, oracle_text="")).flags)
+
     def test_trimmed_preview_removes_bleed(self):
         image = Image.new("RGB", (816, 1110))
         ImageDraw.Draw(image).rectangle((36, 36, 779, 1073), fill="white")
@@ -91,6 +101,33 @@ class TestProofer(unittest.TestCase):
         self.assertEqual(printed_candidate(dict(c, _custom_text=True), rules), rules)
         index.return_value = {key: printed.replace("+1", "+2")}
         self.assertEqual(printed_candidate(c, rules), rules)
+
+    @patch("proxycraft.printing.SETTINGS", dict(mtgjson="."))
+    @patch("proxycraft.printing.Path.stat")
+    @patch("proxycraft.printing._set_texts")
+    def test_capitalized_self_reference_respects_complete_edition_wording(
+        self, index, stat
+    ):
+        card = face_data(name="Cloud Navigator")
+        key = (card["id"], card["name"], card["collector_number"])
+        oracle = (
+            "When this creature enters, draw a card.\n{T}: This creature gains flying."
+        )
+        original = oracle.replace("this creature", "Cloud Navigator").replace(
+            "This creature", "Cloud Navigator"
+        )
+        index.return_value = {key: original}
+        self.assertEqual(printed_candidate(card, oracle), original)
+        self.assertEqual(
+            printed_candidate(card, oracle + " Extra."), oracle + " Extra."
+        )
+        self.assertEqual(printed_candidate(dict(card, lang="de"), oracle), oracle)
+        self.assertEqual(
+            printed_candidate(dict(card, _custom_text=True), oracle), oracle
+        )
+        self.assertEqual(
+            printed_candidate(dict(card, collector_number="2"), oracle), oracle
+        )
 
 
 class Library(unittest.TestCase):

@@ -16,7 +16,8 @@ from proxycraft.layout import custom_back, placements, move
 from proxycraft.ledger import compare, mark, stamp, merge_refresh, History
 from proxycraft.media import Calibration, profiles, save_profile
 from proxycraft.project import Project, save, load, canonical_link, recent, remember
-from proxycraft.render_cache import usage, trim
+from proxycraft.render_cache import usage, trim, render_key
+from proxycraft.proof import cached_face
 from proxycraft.sheets import inner_ticks, outer_ticks, white_marks
 from proxycraft.style import edit_face, apply_style, unify_basics
 
@@ -47,6 +48,26 @@ class Projects(unittest.TestCase):
         self.b = Entry(self.root / "two.json", card("2"))
         self.opts = Options()
         self.current = [stamp(e, self.opts) for e in [self.a, self.a, self.b]]
+
+    def test_reprint_four_additions_and_two_changed_artworks(self):
+        rows = [replace(self.a, card=card(str(i + 1), f"Card {i}")) for i in range(100)]
+        current = rows[4:]
+        for i in range(2):
+            current[i] = replace(
+                current[i], card=card(str(201 + i), current[i].card["name"])
+            )
+        current.extend(
+            replace(self.a, card=card(str(i + 301), f"New {i}")) for i in range(4)
+        )
+        merged, delta = merge_refresh(rows, current, self.opts)
+        self.assertEqual(
+            (len(delta.same), len(delta.new), len(delta.changed), len(delta.removed)),
+            (94, 4, 2, 4),
+        )
+        self.assertEqual(delta.due, [0, 1, 96, 97, 98, 99])
+        printed = [stamp(r, self.opts) for r in rows]
+        updated = [stamp(r, self.opts) for r in merged]
+        self.assertFalse(compare(mark(printed, updated, delta.due), updated).due)
 
     def test_exact_matching_before_edited_copies(self):
         a, _, b = self.current
@@ -123,7 +144,25 @@ class Projects(unittest.TestCase):
         self.assertTrue(loaded.rows[0].locked)
         self.assertEqual(loaded.options.calibration.back_x, 0.5)
         self.assertEqual(stamp(loaded.rows[0], loaded.options), s)
-        self.assertIsNone(loaded.subset([0])[0].slot)
+        self.assertEqual(loaded.subset([0])[0].slot, 8)
+        self.assertIsNone(loaded.subset([0], compact=True)[0].slot)
+
+    def test_reopening_finished_card_keeps_label_and_print_history(self):
+        source = Entry(self.art, direct=True)
+        opts = Options(mode="ready", online=False)
+        printed = stamp(source, opts)
+        save(self.file, Project((source,), opts, printed=(printed,)))
+        self.art.unlink()
+        for _ in range(2):
+            project = load(self.file, self.root)
+            row = project.rows[0]
+            self.assertNotEqual(row.path.name, self.art.name)
+            self.assertEqual(row.filename, self.art.name)
+            self.assertEqual(stamp(row, project.options), printed)
+            self.assertFalse(
+                compare(project.printed, [stamp(row, project.options)]).due
+            )
+            save(self.file, project)
 
     def test_archive_members_never_control_output_paths(self):
         save(self.file, Project((self.a,), self.opts))
@@ -235,6 +274,16 @@ class Projects(unittest.TestCase):
         self.assertEqual(profiles(self.root)["One"]["values"]["back_x"], 1)
         self.assertEqual(len(profiles(self.root)), 4)
 
+    def test_same_fonts_in_another_folder_preserve_cache_identity(self):
+        other = self.root / "test.ttf"
+        other.write_bytes(self.art.read_bytes())
+        with patch("proxycraft.render_cache.font_path", return_value=self.art):
+            first = render_key(self.a.card, 0, None, self.opts)
+        with patch("proxycraft.render_cache.font_path", return_value=other):
+            self.assertEqual(first, render_key(self.a.card, 0, None, self.opts))
+            other.write_bytes(b"replacement font")
+            self.assertNotEqual(first, render_key(self.a.card, 0, None, self.opts))
+
     @patch("proxycraft.batch.render")
     def test_stop_resume_keeps_live_text_and_invalidates_changed_input(self, render):
         def fake(c, template, art, output, **kw):
@@ -261,6 +310,12 @@ class Projects(unittest.TestCase):
             self.assertTrue(first.stopped)
             job = run([self.a, self.b], self.root, o)
             self.assertTrue(job.records[0]["Cache"])
+            cached = cached_face(self.a, 0, o)
+            self.assertTrue(cached and cached.is_file())
+            self.assertIsNone(cached_face(self.a, 0, replace(o, cache=False)))
+            self.assertIsNone(cached_face(self.a, 0, replace(o, dpi=600)))
+            cached.write_bytes(b"tampered")
+            self.assertIsNone(cached_face(self.a, 0, o))
             self.assertIn("Island", PdfReader(job.pdfs[0]).pages[0].extract_text())
             self.assertEqual(render.call_count, 2)
             run([self.b], self.root, replace(o, bleed=True))

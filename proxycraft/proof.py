@@ -4,7 +4,7 @@ Pixel measurements are review hints, never authorization to replace the user's
 text with a scan. The compositor performs the hard bounds check on live text.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -18,6 +18,7 @@ from proxycraft.engine import render
 from proxycraft.i18n import t
 from proxycraft.layout import two_faces
 from proxycraft.style import apply_style
+from proxycraft import render_cache
 from proxycraft.wrap import ink_rows
 
 SIZE = (744, 1040)
@@ -102,6 +103,18 @@ def measure(image, card):
     if image.width < 600:
         return Readout()
     gray = image.convert("L").resize(SIZE)
+    if card.get("layout") == "token" and not card.get("full_art"):
+        # Standard token text starts below the low type plaque. The normal
+        # rules box overlaps the illustration, plaque and frame on this layout.
+        if not (
+            card.get("oracle_text")
+            or card.get("printed_text")
+            or card.get("flavor_text")
+        ):
+            return Readout()
+        block = gray.crop((61, 774, 683, 935))
+        gray = Image.new("L", SIZE, 255)
+        gray.paste(block, (61, 774))
     pixels = np.asarray(gray)
     for cutoff in (122, 84, 65, 155):
         lines = ink_rows(
@@ -235,19 +248,44 @@ def exported(workspace, index, side):
     else:
         return None
     if record.get(key):
-        path = workspace.ui.job.folder / "Karten" / record[key]
+        path = workspace.ui.job.folder / t("Cards", "Karten") / record[key]
         if path.is_file():
             return path
     return None
 
 
-def compare_face(row, side, opt, existing=None, *, dpi=900, metrics_only=False):
+def cached_face(row, side, opt):
+    """Use the same side, print settings and bleed as the sheet compositor."""
+    if not opt.cache or not row.card or row.direct:
+        return None
+    item = paired_face(apply_style(row, opt), side)
+    card = dict(item.card, _raster=False) if opt.mode == "force" else item.card
+    if side and opt.duplex and two_faces(row):
+        opt = replace(opt, bleed=True)
+    try:
+        return render_cache.preview(render_cache.render_key(card, side, item.art, opt))
+    except (OSError, ValueError):
+        return None
+
+
+def compare_face(
+    row, side, opt, existing=None, *, dpi=900, metrics_only=False, with_source=False
+):
     """Render the same printing, art and style as a job, without editing the project."""
     item = paired_face(apply_style(row, opt), side)
     card = item.card
     if opt.mode == "force":
         card = dict(card, _raster=False)
     c = face(card, side)
+    source = t("Last export", "Letzter Export")
+    if not existing:
+        existing = cached_face(row, side, opt)
+        if existing:
+            source = t("Cached render", "Gespeichertes Druckbild")
+        elif item.direct:
+            source = t("Finished card", "Fertige Karte")
+        else:
+            source = t(f"{dpi} ppi preview", f"Vorschau mit {dpi} ppi")
     with TemporaryDirectory(prefix="proxycraft-proof-") as tmp:
         folder = Path(tmp)
         with Image.open(reference(c, folder)) as im:
@@ -273,12 +311,23 @@ def compare_face(row, side, opt, existing=None, *, dpi=900, metrics_only=False):
                 sharpen=opt.sharpen,
                 standard_frames=opt.standard_frames,
             )[0]
-        with Image.open(path) as im:
-            result = trimmed(im, 744 if metrics_only else 2976)
+        limit = 744 if metrics_only else 2976
+        if path.suffix.lower() == ".pdf":
+            from proxycraft.preview import pdf_thumbnail
+
+            result = trimmed(pdf_thumbnail(path, round(limit * 88 / 63)), limit)
+        elif path.suffix.lower() == ".pcraft":
+            from proxycraft.preview import layer_thumbnail
+
+            result = trimmed(layer_thumbnail(path), limit)
+        else:
+            with Image.open(path) as im:
+                result = trimmed(im, limit)
         report = audit(original, result, c)
         if metrics_only:
             return report
-        return original, result, report
+        images = (original, result, report)
+        return (images, source) if with_source else images
 
 
 def visible_box(center, zoom):

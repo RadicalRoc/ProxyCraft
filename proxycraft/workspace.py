@@ -25,7 +25,7 @@ PICTURES = [
 
 
 class Workspace:
-    def __init__(self, ui, header, right):
+    def __init__(self, ui, header):
         self.ui = ui
         self.win = w = ui.win
         self.root = getattr(ui.app, "data_home", HOME)
@@ -41,10 +41,8 @@ class Workspace:
         self.last_positions = {}
         self.history = History()
         self.timer = None
-        self.generation = 0
         self.saves = ThreadPoolExecutor(max_workers=1, thread_name_prefix="Project")
         self.last_save = None
-        self.saving = False
         self.dirty = False
         self.applying = False
         self.drag_origin = None
@@ -296,7 +294,9 @@ class Workspace:
             )
         m = submenu(t("Help", "Hilfe"))
         add(m, t("Quick start", "Kurzanleitung"), self.help)
-        add(m, t("Check for updates…", "Nach Updates suchen …"), self.updates)
+        add(m, t("Open sample project", "Beispielprojekt öffnen"), self.sample)
+        add(m, t("Set up rendering…", "Neusatz einrichten …"), self.setup)
+        add(m, t("Updates and shortcut…", "Updates und Verknüpfung …"), self.updates)
         add(m, t("About ProxyCraft", "Über ProxyCraft"), self.about)
 
     def safe(self, fn):
@@ -437,7 +437,19 @@ class Workspace:
             return
         self.file = None
         self.history = History()
-        self.apply(Project((), replace(self.ui.options(), back=None)), clean=True)
+        self.apply(
+            Project((), replace(self.ui.options(), back=None), medium=self.medium),
+            clean=True,
+        )
+
+    def sample(self):
+        from proxycraft.sample import sample_project
+
+        if self.discard():
+            state = sample_project(self.root, self.ui.options(), self.medium)
+            self.file = None
+            self.history = History()
+            self.apply(state, clean=True)
 
     def discard(self):
         if not self.dirty or not self.ui.paths:
@@ -704,7 +716,7 @@ class Workspace:
         )
         return win
 
-    def begin(self, indices, all_cards):
+    def begin(self, indices):
         self.last_job = ()
         self.last_positions = {}
         self.last_stamps = self.snapshot()
@@ -1116,6 +1128,11 @@ class Workspace:
         from proxycraft.studio_tools import quick_start
 
         return quick_start(self)
+
+    def setup(self):
+        from proxycraft.setup_ui import Setup
+
+        return Setup(self)
 
     def updates(self):
         from proxycraft.update_ui import check

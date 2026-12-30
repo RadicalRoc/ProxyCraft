@@ -11,7 +11,14 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from proxycraft.catalog import face, locate, standard_frame, template_spec, type_label
+from proxycraft.catalog import (
+    SETTINGS,
+    face,
+    locate,
+    standard_frame,
+    template_spec,
+    type_label,
+)
 from proxycraft.assets import UPSCALE_MODES, art_window, artwork, reference, symbol
 from proxycraft.fullart import reconstruct, typeset, footer
 from proxycraft.quality import finish_art
@@ -21,11 +28,26 @@ from proxycraft.frames.mtg import mana_symbol_map, non_italics_abilities
 from proxycraft.frames.frame_logic import get_frame_details
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = (
-    os.environ.get("PHOTOCRAFT_CLI")
-    or shutil.which("photocraft-cli")
-    or str(Path(os.getenv("ProgramFiles", "C:/Program Files")) / "PhotoCraft/photocraft-cli.exe")
-)
+
+
+def find_cli():
+    """Prefer explicit choices, then check current and older Windows installers."""
+    configured = os.environ.get("PHOTOCRAFT_CLI") or SETTINGS.get("cli")
+    if configured:
+        return configured
+    programs = Path(os.getenv("ProgramFiles", "C:/Program Files"))
+    local = Path(os.getenv("LOCALAPPDATA", Path.home())) / "Programs"
+    for folder in (local, programs):
+        for name in ("ArtCraft/PhotoCraft", "PhotoCraft"):
+            candidate = folder / name / "photocraft-cli.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("photocraft-cli") or str(
+        programs / "PhotoCraft/photocraft-cli.exe"
+    )
+
+
+CLI = find_cli()
 COLORS = dict(W="#fffbd6", U="#b0d7ed", B="#c3b9b5", R="#f3a185", G="#a5cead")
 GREY = "#cbc6c2"
 
@@ -64,7 +86,9 @@ def session(template, art, dest):
             raise RuntimeError("PhotoCraft wurde unerwartet beendet.")
         response = json.loads(line)
         if not response["ok"]:
-            raise RuntimeError(f"{method} / {params.get('command', '')}  {response.get('error')}")
+            raise RuntimeError(
+                f"{method} / {params.get('command', '')}  {response.get('error')}"
+            )
         return response.get("result")
 
     try:
@@ -133,13 +157,27 @@ def basic_watermark(cmd, body, rules, box):
     bx, by, bw, bh = box
     symbol = re.search(r"Add (\{[WUBRG]\})", rules)[1]
     glyph = mana_symbol_map[symbol][-1]
-    hue = {"U": "#045790", "R": "#ad2606", "G": "#175922", "W": "#987331"}.get(symbol[1], "#101010")
+    hue = {"U": "#045790", "R": "#ad2606", "G": "#175922", "W": "#987331"}.get(
+        symbol[1], "#101010"
+    )
     cmd("layer.select", layer=body)
-    layer = cmd("type.create", x=bx, y=by, text=glyph, name="Mana Watermark", font="Proxyglyph",
-                fontStyle="Regular", size=61, color=hue)["layer"]
+    layer = cmd(
+        "type.create",
+        x=bx,
+        y=by,
+        text=glyph,
+        name="Mana Watermark",
+        font="Proxyglyph",
+        fontStyle="Regular",
+        size=61,
+        color=hue,
+    )["layer"]
     x0, y0, x1, y1 = cmd("type.info", layer=layer)["bounds"]
-    cmd("type.edit", layer=layer, move=[round(bx + (bw - x0 - x1) / 2),
-                                       round(by + (bh - y0 - y1) / 2)])
+    cmd(
+        "type.edit",
+        layer=layer,
+        move=[round(bx + (bw - x0 - x1) / 2), round(by + (bh - y0 - y1) / 2)],
+    )
     cmd("layer.setProps", layer=layer, opacity=0.20 if symbol == "{B}" else 0.30)
     cmd("layer.moveTo", layer=layer, target=body, position="below")
 
@@ -161,7 +199,14 @@ def styled_body(rules, flavor):
     if flavor:
         if text:
             text += "\n"
-        runs.append(dict(start=len(text), end=len(text) + len(flavor), fontStyle="Italic", italic=True))
+        runs.append(
+            dict(
+                start=len(text),
+                end=len(text) + len(flavor),
+                fontStyle="Italic",
+                italic=True,
+            )
+        )
         text += flavor
     return text, runs
 
@@ -194,7 +239,10 @@ def styled_rules(source):
             or "villainous" in label.lower()
             or len(label) > 60
             or re.search(r"[.:;!?]", label)
-            or (m[1] and not re.search(r"choose (?:one|two|three|any)|wähle", text, re.I))
+            or (
+                m[1]
+                and not re.search(r"choose (?:one|two|three|any)|wähle", text, re.I)
+            )
             or any(r["start"] < m.end(2) and r["end"] > m.start(2) for r in runs)
         ):
             continue
@@ -202,7 +250,9 @@ def styled_rules(source):
     for run in runs:
         slant[run["start"] : run["end"]] = bytes(run["end"] - run["start"])
     for match in re.finditer(rb"\x01+", slant):
-        runs.append(dict(start=match.start(), end=match.end(), fontStyle="Italic", italic=True))
+        runs.append(
+            dict(start=match.start(), end=match.end(), fontStyle="Italic", italic=True)
+        )
     return text, sorted(runs, key=lambda r: r["start"])
 
 
@@ -215,7 +265,11 @@ def validate(card):
         and not card.get("card_faces")
     ):
         raise ValueError("Keine Referenz für das Sonderlayout vorhanden.")
-    if template_spec(card) == "reference" or card.get("card_faces") and "_side" not in card:
+    if (
+        template_spec(card) == "reference"
+        or card.get("card_faces")
+        and "_side" not in card
+    ):
         return
     if ("power" in card) != ("toughness" in card):
         raise ValueError("Stärke und Widerstand bitte zusammen angeben.")
@@ -228,7 +282,9 @@ def validate(card):
 def child(group, name):
     matches = [layer for layer in group if layer["name"] == name]
     if len(matches) != 1:
-        raise ValueError(f"Ebene {name!r} fehlt oder ist mehrdeutig. Bitte Vorlage prüfen.")
+        raise ValueError(
+            f"Ebene {name!r} fehlt oder ist mehrdeutig. Bitte Vorlage prüfen."
+        )
     return matches[0]
 
 
@@ -246,7 +302,9 @@ def abilities(cmd, rpc, layers, card, rows, box):
             cost = match.group(1).replace("−", "-")
             line = line[match.end() :]
             group = child(graphics, cost[0] if cost[0] in "+-" else "0")
-            badge = cmd("layer.duplicate", layer=group["id"], name=f"Cost {i + 1}")["layer"]
+            badge = cmd("layer.duplicate", layer=group["id"], name=f"Cost {i + 1}")[
+                "layer"
+            ]
             cmd("layer.setProps", layers=[badge], visible=True)
             branch = child(rpc("doc.inspect")["layers"], "Loyalty Graphics")["children"]
             parts = child(branch, f"Cost {i + 1}")["children"]
@@ -258,7 +316,13 @@ def abilities(cmd, rpc, layers, card, rows, box):
         cmd("layer.setProps", layers=[layer], visible=True)
         text, runs = styled_rules(line)
         right = 2440 if i == len(rows) - 1 else 2860
-        cmd("type.edit", layer=layer, text=text, runs=runs, box=[left, top, right - left, 1800])
+        cmd(
+            "type.edit",
+            layer=layer,
+            text=text,
+            runs=runs,
+            box=[left, top, right - left, 1800],
+        )
         for step in range(19):
             size = 8.1 - step * 0.2
             cmd("type.setStyle", layer=layer, size=size, leading=size * 1.03)
@@ -272,7 +336,9 @@ def abilities(cmd, rpc, layers, card, rows, box):
                 cmd("type.edit", layer=layer, move=[0, round(center - (y0 + y1) / 2)])
                 break
         else:
-            raise ValueError("Planeswalker-Fähigkeit zu lang. Originalansicht auswählen.")
+            raise ValueError(
+                "Planeswalker-Fähigkeit zu lang. Originalansicht auswählen."
+            )
 
 
 def frame_layers(frame, ub, land, legend):
@@ -308,7 +374,9 @@ def divider_offset(info, boundary, bounds):
     left, right = before[-1], after[0]
     # The font descent includes unused space. Balance the visual gap
     # between the rules baseline and the ascenders of the italic line.
-    center = (left["baseline"] + 0.15 * left["descent"] + right["baseline"] - right["ascent"]) / 2
+    center = (
+        left["baseline"] + 0.15 * left["descent"] + right["baseline"] - right["ascent"]
+    ) / 2
     matrix = info["transform"]
     _, dy, _, dh = bounds
     return round(matrix[5] + matrix[3] * center - dy - dh / 2)
@@ -337,13 +405,17 @@ def classic_credits(cmd, legal, card):
             cmd("type.setStyle", layer=layer, size=size)
 
     put("Artist", "Illus. " + artist if artist else "")
-    put("Set", f"{code} • {card.get('lang', 'en').upper()}" if code and not number else "")
+    put(
+        "Set",
+        f"{code} • {card.get('lang', 'en').upper()}" if code and not number else "",
+    )
     put("Collector", f"{number} • {code}" if number and code else "")
 
 
 def adjust_body(cmd, body, raw, box, creature, modal):
     """Apply point sizes and physical offsets to a live type layer, before resizing."""
     from proxycraft.style import checked_adjustment
+
     data = checked_adjustment(raw)
     if not data:
         return
@@ -355,27 +427,39 @@ def adjust_body(cmd, body, raw, box, creature, modal):
     dx, dy = [round(data.get(axis, 0) * 1200 / 25.4) for axis in ("x", "y")]
     x0, y0, x1, y1 = info["bounds"]
     bx, by, bw, bh = box
-    if (not info["lines"] or info["lines"][-1]["end"] < before["lines"][-1]["end"]
-        or x0 + dx < bx or x1 + dx > bx + bw or y0 + dy < by or y1 + dy > by + bh
-        or (modal and y1 + dy > 3830)):
+    if (
+        not info["lines"]
+        or info["lines"][-1]["end"] < before["lines"][-1]["end"]
+        or x0 + dx < bx
+        or x1 + dx > bx + bw
+        or y0 + dy < by
+        or y1 + dy > by + bh
+        or (modal and y1 + dy > 3830)
+    ):
         raise ValueError("Text passt nicht vollständig in das Textfeld.")
     if creature:
         a, _, _, d, x, y = info["transform"]
         for line in info["lines"]:
-            if (x + dx + a * line["x1"] > 2420 and
-                y + dy + d * (line["baseline"] + line["descent"]) > 3830):
+            if (
+                x + dx + a * line["x1"] > 2420
+                and y + dy + d * (line["baseline"] + line["descent"]) > 3830
+            ):
                 raise ValueError("Text überdeckt Stärke/Widerstand.")
     if dx or dy:
-        cmd("type.edit", layer=body, move=[dx,dy])
+        cmd("type.edit", layer=body, move=[dx, dy])
 
 
-def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True, dest=None):
+def compose(
+    rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True, dest=None
+):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
 
     doc = rpc("doc.inspect")
     if (doc["width"], doc["height"], doc["resolution"]) != (3264, 4440, 1200):
-        raise ValueError("Erwartet wird Proxyshop normal.psd mit 3264 × 4440 Pixeln und 1200 ppi.")
+        raise ValueError(
+            "Erwartet wird Proxyshop normal.psd mit 3264 × 4440 Pixeln und 1200 ppi."
+        )
     layers = doc["layers"]
     outer = layers
     pw = template == "pw"
@@ -410,14 +494,19 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
         choose("Name & Title Boxes", frame["twins"])
         choose("Pinlines", frame["pinlines"])
     elif classic:
-        choose("Land" if land else "Nonland", frame["pinlines"] if land else frame["background"])
+        choose(
+            "Land" if land else "Nonland",
+            frame["pinlines"] if land else frame["background"],
+        )
     else:
         choose("Background", frame["background"])
         choose("Name & Title Boxes", frame["twins"])
         pinlines, restore = frame_layers(frame, ub, land, legend)
         # Some Universes Beyond groups are visible but have zero opacity.
         transparent = [
-            item["id"] for item in layers if item["name"] in restore and item["opacity"] == 0
+            item["id"]
+            for item in layers
+            if item["name"] in restore and item["opacity"] == 0
         ]
         if transparent:
             cmd("layer.setProps", layers=transparent, opacity=1.0, visible=True)
@@ -432,25 +521,34 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
             hide.append(child(borders, "Normal Border")["id"])
             show.append(child(borders, "Legendary Border")["id"])
     for item in labels:
-        if item["name"] in ("Expansion Symbol", "Card Name Shift" if not shift else "Card Name"):
+        if item["name"] in (
+            "Expansion Symbol",
+            "Card Name Shift" if not shift else "Card Name",
+        ):
             hide.append(item["id"])
     if template.startswith("tf-"):
         icons = child(labels, "Transform")["children"]
         choices = child(icons, "Back" if card.get("_side") else "Front")["children"]
-        icon = next((i for i in choices if i["name"] in card.get("frame_effects", [])), None)
+        icon = next(
+            (i for i in choices if i["name"] in card.get("frame_effects", [])), None
+        )
         if icon is None:
             icon = child(choices, "sunmoondfc")
         show.append(icon["id"])
     if modal:
         other = card["_other"]
-        marker = child(labels, "MDFC Back" if card.get("_side") else "MDFC Front")["children"]
+        marker = child(labels, "MDFC Back" if card.get("_side") else "MDFC Front")[
+            "children"
+        ]
         for group, value in (
             ("Top", frame["twins"]),
             ("Bottom", get_frame_details(other)["twins"]),
         ):
             opts = child(marker, group)["children"]
             show.append(
-                child(opts, value if value in [i["name"] for i in opts] else "Colorless")["id"]
+                child(
+                    opts, value if value in [i["name"] for i in opts] else "Colorless"
+                )["id"]
             )
         other_kind, opposite = modal_label(other, card.get("lang"))
         left_marker = child(marker, "Left")["id"]
@@ -503,14 +601,22 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
             flavor = printed_punctuation(flavor, card)
             card = dict(card, flavor_text=flavor)
     if pw:
-        abilities(cmd, rpc, outer, card, rows, child(labels, "Textbox Reference")["bounds"])
+        abilities(
+            cmd, rpc, outer, card, rows, child(labels, "Textbox Reference")["bounds"]
+        )
         rules = flavor = ""
     if template == "mutate":
         ability, _, rules = rules.partition("\n")
         text, runs = styled_rules(ability)
         layer = label("Mutate")
         mx, my, mw, mh = child(labels, "Mutate Reference")["bounds"]
-        cmd("type.edit", layer=layer, text=text, runs=runs, box=[mx + 42, my + 30, mw - 84, 1200])
+        cmd(
+            "type.edit",
+            layer=layer,
+            text=text,
+            runs=runs,
+            box=[mx + 42, my + 30, mw - 84, 1200],
+        )
         for size in (7.25, 7, 6.75, 6.5, 6.25, 6, 5.75, 5.5):
             cmd("type.setStyle", layer=layer, size=size, leading=size)
             a, b, c, d = cmd("type.info", layer=layer)["bounds"]
@@ -523,7 +629,9 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
         None
         if pw
         else label(
-            "Rules Text" if classic else "Rules Text - " + ("Creature" if pt else "Noncreature"),
+            "Rules Text"
+            if classic
+            else "Rules Text - " + ("Creature" if pt else "Noncreature"),
             bool(rules or flavor),
         )
     )
@@ -580,8 +688,13 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
                 with Image.open(icon_file) as icon:
                     ink_width = 0.96 * min(sw, sh * icon.width / icon.height)
                 right = sx + (sw - ink_width) / 2 - 24
-            if fit_headline(cmd, layer, current, card, "name" if layer == name else "type", right):
-                progress("Schrift nach Druckvorlage · " + ("Name" if layer == name else "Typzeile"))
+            if fit_headline(
+                cmd, layer, current, card, "name" if layer == name else "type", right
+            ):
+                progress(
+                    "Schrift nach Druckvorlage · "
+                    + ("Name" if layer == name else "Typzeile")
+                )
 
     right = 2870
     if cost:
@@ -591,7 +704,9 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
     headline(name, card.get("printed_name", card["name"]), right)
     headline(typ, type_label(card), sx - 40 if icon_file else bx + bw - 35)
     if pt:
-        info = cmd("type.edit", layer=power, text=f"{card['power']}/{card['toughness']}")
+        info = cmd(
+            "type.edit", layer=power, text=f"{card['power']}/{card['toughness']}"
+        )
         if info["bounds"][2] - info["bounds"][0] > 401:
             raise ValueError("Stärke/Widerstand passt nicht in die Vorlage.")
 
@@ -604,15 +719,27 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
 
         from proxycraft.printing import printed_candidate
 
-        candidate = printed_punctuation(printed_candidate(card, rules), card) if match_print else rules
+        candidate = (
+            printed_punctuation(printed_candidate(card, rules), card)
+            if match_print
+            else rules
+        )
         box = (bx, by, bw, bh)
         # Try the edition-specific variant only with a full measured line match.
         # Any fallback, including a partial flavor match, uses the input wording.
         for wording in dict.fromkeys((candidate, rules)):
             text, runs = styled_body(wording, flavor)
             boundary = len(text) - len(flavor)
-            plan = printing_plan(card, text, runs, exact=wording != rules) if match_print else None
-            if not plan or plan.flavor_only or not apply_plan(cmd, body, plan, runs, box, pt):
+            plan = (
+                printing_plan(card, text, runs, exact=wording != rules)
+                if match_print
+                else None
+            )
+            if (
+                not plan
+                or plan.flavor_only
+                or not apply_plan(cmd, body, plan, runs, box, pt)
+            ):
                 continue
             if wording != rules:
                 if not wording:
@@ -629,7 +756,12 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
                 text = plan.text
             info = cmd("type.edit", layer=body, text=text, runs=runs)
             if partial:
-                cmd("type.setStyle", layer=body, range=[boundary, len(text)], spaceBefore=0)
+                cmd(
+                    "type.setStyle",
+                    layer=body,
+                    range=[boundary, len(text)],
+                    spaceBefore=0,
+                )
                 info = cmd("type.info", layer=body)
             if separate:
                 cmd(
@@ -660,21 +792,27 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
                 ):
                     break
                 cmd(
-                    "type.setStyle", layer=body, size=8.75 - step * 0.25, leading=8.75 - step * 0.25
+                    "type.setStyle",
+                    layer=body,
+                    size=8.75 - step * 0.25,
+                    leading=8.75 - step * 0.25,
                 )
                 info = cmd("type.info", layer=body)
             else:
                 raise ValueError("Text passt nicht vollständig in das Textfeld.")
-            if partial and sum(line["start"] >= boundary for line in info["lines"]) == len(
-                plan.rows
-            ):
+            if partial and sum(
+                line["start"] >= boundary for line in info["lines"]
+            ) == len(plan.rows):
                 progress("Flavortext nach Druckvorlage")
             else:
                 progress("Automatischer Zeilenumbruch")
             cmd("type.edit", layer=body, move=[0, round((top + bottom - y0 - y1) / 2)])
         if adjustment := card.get("_type_adjust"):
             adjust_body(cmd, body, adjustment, box, pt, modal)
-            progress("Schriftkorrektur · " + " · ".join(f"{k} {v:g}" for k,v in adjustment.items()))
+            progress(
+                "Schriftkorrektur · "
+                + " · ".join(f"{k} {v:g}" for k, v in adjustment.items())
+            )
         if separate:
             info = cmd("type.info", layer=body)
             offset = divider_offset(info, boundary, divider["bounds"])
@@ -731,9 +869,9 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
     if sharpen and dest is not None:
         progress("Feinschärfung · nur Illustration")
         # Match PhotoCraft's cover scale and central crop, retaining the same overscan.
-        size=(round((w+8)*scale),round((h+8)*scale))
-        art=finish_art(art,dest,dpi,size,True)
-        zoom=1/scale
+        size = (round((w + 8) * scale), round((h + 8) * scale))
+        art = finish_art(art, dest, dpi, size, True)
+        zoom = 1 / scale
     rpc(
         "doc.place",
         path=str(art),
@@ -831,7 +969,7 @@ def special_layout(card, art, dest, folder=None, standard=False):
 
     ref = reference(card, dest)
     if card.get("_hidden_flavor"):
-        card = dict(card,flavor_text=card["_hidden_flavor"])
+        card = dict(card, flavor_text=card["_hidden_flavor"])
     try:
         plan = reconstruct(card, ref, dest) if not art else None
         if plan:
@@ -844,15 +982,31 @@ def special_layout(card, art, dest, folder=None, standard=False):
         if not standard_frame(card):
             raise
         if not standard:
-            raise ValueError("Kein sicherer Neusatz. „Standardrahmen als Ersatz“ aktivieren "
-                             "oder Ausgabe wechseln.") from exc
+            raise ValueError(
+                "Kein sicherer Neusatz. „Standardrahmen als Ersatz“ aktivieren "
+                "oder Ausgabe wechseln."
+            ) from exc
         alternate = locate(card, folder, standard=True)
         if not alternate:
-            raise ValueError("Passende Standardvorlage fehlt. Vorlagenordner prüfen.") from exc
+            raise ValueError(
+                "Passende Standardvorlage fehlt. Vorlagenordner prüfen."
+            ) from exc
         return alternate, None
 
 
-def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=True, prepared=None):
+def fallback(
+    rpc,
+    card,
+    art,
+    dest,
+    dpi,
+    mode,
+    progress,
+    *,
+    online=True,
+    sharpen=True,
+    prepared=None,
+):
     window = None
     extracted = None
     plan = None
@@ -869,7 +1023,7 @@ def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=
         if window:
             progress("Sonderrahmen · separates Motiv")
         ref = plan[0]
-        if footer(card,plan):
+        if footer(card, plan):
             progress("Sonderrahmen · Künstler und Copyright neu gesetzt")
         if not window:
             progress("Motiv · Full Art im Rahmen · Referenzauflösung")
@@ -891,14 +1045,22 @@ def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=
         smartObject=False,
     )
     if plan and card.get("_hidden_flavor"):
-        plan = (plan[0], [line for line in plan[1] if not line.role.startswith("Flavor")], plan[2])
+        plan = (
+            plan[0],
+            [line for line in plan[1] if not line.role.startswith("Flavor")],
+            plan[2],
+        )
     name_mask = typeset(rpc, plan, width, height, ww * k, hh * k, dpi) if plan else None
     if window:
         x, y, w, h = window
-        art=artwork(card,art,dest,mode,dpi,progress,online=online,extracted=extracted)
+        art = artwork(
+            card, art, dest, mode, dpi, progress, online=online, extracted=extracted
+        )
         if sharpen:
             progress("Feinschärfung · nur Illustration")
-        file=finish_art(art,dest,dpi,(round(ww*w*k),round(hh*h*k)),sharpen)
+        file = finish_art(
+            art, dest, dpi, (round(ww * w * k), round(hh * h * k)), sharpen
+        )
         rpc(
             "doc.place",
             path=str(file),
@@ -936,7 +1098,9 @@ def render(
         raise ValueError("Auflösung oder Upscaler ungültig.")
     card = face(card, side)
     validate(card)
-    template = Path(template).expanduser().resolve() if template else locate(card, folder)
+    template = (
+        Path(template).expanduser().resolve() if template else locate(card, folder)
+    )
     art = Path(art).expanduser().resolve() if art else None
     output = Path(output).expanduser().resolve()
     for file in (template, art):
@@ -956,15 +1120,20 @@ def render(
         icon_file = None
         prepared = None
         if not template and not card.get("_raster"):
-            template, prepared = special_layout(card, art, dest, folder, standard_frames)
+            template, prepared = special_layout(
+                card, art, dest, folder, standard_frames
+            )
             if template:
                 progress("Sonderrahmen · Standardrahmen mit gewählter Illustration")
         if template:
             progress("Set-Symbol und Illustration …")
-            if not (card.get("layout") == "modal_dfc" and card.get("_side")
-                    and card.get("set") in {"mh3", "spm"}):
+            if not (
+                card.get("layout") == "modal_dfc"
+                and card.get("_side")
+                and card.get("set") in {"mh3", "spm"}
+            ):
                 icon_file = symbol(card, dest)
-            art = artwork(card, art, dest, upscale, dpi, progress,online=online)
+            art = artwork(card, art, dest, upscale, dpi, progress, online=online)
             frame = get_frame_details(card)
             keep = {frame[k] for k in ("twins", "background", "pinlines")}
             if card.get("_other"):
@@ -975,9 +1144,13 @@ def render(
                 source = template
         else:
             if card.get("_type_adjust"):
-                raise ValueError("Schriftkorrekturen benötigen eine passende PSD-Vorlage.")
+                raise ValueError(
+                    "Schriftkorrekturen benötigen eine passende PSD-Vorlage."
+                )
             if art and prepared and not prepared[2]:
-                raise ValueError("Sonderlayout ohne sicheres Bildfenster. Eigene Illustration abwählen.")
+                raise ValueError(
+                    "Sonderlayout ohne sicheres Bildfenster. Eigene Illustration abwählen."
+                )
             source = dest / "original.png"
         name_mask = None
         with session(source, art or source, dest) as rpc:
@@ -990,12 +1163,32 @@ def render(
                 if warnings:
                     raise RuntimeError("Importwarnung – " + str(warnings))
                 progress(f"Rahmen, Satz und Illustration · {dpi} ppi …")
-                compose(rpc, card, art, template.stem, dpi, icon_file, progress,sharpen=sharpen,dest=dest)
+                compose(
+                    rpc,
+                    card,
+                    art,
+                    template.stem,
+                    dpi,
+                    icon_file,
+                    progress,
+                    sharpen=sharpen,
+                    dest=dest,
+                )
                 if template.stem != "normal-classic":
                     credits(rpc, card, dpi)
             else:
-                name_mask = fallback(rpc, card, art, dest, dpi, upscale, progress,
-                                     online=online, sharpen=sharpen, prepared=prepared)
+                name_mask = fallback(
+                    rpc,
+                    card,
+                    art,
+                    dest,
+                    dpi,
+                    upscale,
+                    progress,
+                    online=online,
+                    sharpen=sharpen,
+                    prepared=prepared,
+                )
             width, height = dimensions(dpi, bleed)
             if not bleed:
                 fullw, fullh = dimensions(dpi, True)
@@ -1023,14 +1216,24 @@ def render(
             if pdf:
                 from proxycraft.pdf import capture, save_card
 
-                background, overlay = capture(rpc, dest, icon_file, progress, name_mask=name_mask,color_transform=color_transform)
+                background, overlay = capture(
+                    rpc,
+                    dest,
+                    icon_file,
+                    progress,
+                    name_mask=name_mask,
+                    color_transform=color_transform,
+                )
                 if print_parts is None:
                     save_card(dest / targets[-1].name, background, overlay)
                 else:
                     background.rename(print_parts[0])
                     print_parts[1].write_bytes(overlay)
         with Image.open(dest / output.name) as im:
-            if im.size != (width, height) or abs(im.info.get("dpi", (0,))[0] - dpi) > 0.1:
+            if (
+                im.size != (width, height)
+                or abs(im.info.get("dpi", (0,))[0] - dpi) > 0.1
+            ):
                 raise ValueError("Unerwartete Ausgabegröße oder Auflösung.")
             im.verify()
         for path in targets:

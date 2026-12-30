@@ -40,14 +40,17 @@ def _comparison(text, card):
             else text
         )
     if "Creature" in card.get("type_line", ""):
-        text = text.replace("this creature", name)
+        text = re.sub(r"\b[Tt]his creature\b", lambda _: name, text)
         # Some Oracle updates shortened a legendary creature's self-reference.
         # Only accept a matching edition record and a measured full-line fit.
         if "Legendary" in card["type_line"] and ", " in name:
-            short = name.split(", ",1)[0]
-            text = re.sub(r"(?m)^"+re.escape(short)+r"(?= gets [+-]\d)",lambda _:name,text)
+            short = name.split(", ", 1)[0]
+            text = re.sub(
+                r"(?m)^" + re.escape(short) + r"(?= gets [+-]\d)", lambda _: name, text
+            )
     text = re.sub(r"\b(enter|enters) the battlefield\b", r"\1", text)
     text = text.replace("converted mana cost", "mana value")
+    text = text.replace("phased-out permanents", "phased out permanents")
     text = text.replace("then shuffle your library.", "then shuffle.")
     text = text.replace("equal to that card's mana value.", "equal to its mana value.")
     text = text.replace(
@@ -97,7 +100,11 @@ def printed_candidate(card, rules):
     ):
         # This printing carries a translucent mana symbol behind the flavor text.
         return ""
-    if code == "neo" and "Channel —" in rules and "Legendary Land" in card.get("type_line", ""):
+    if (
+        code == "neo"
+        and "Channel —" in rules
+        and "Legendary Land" in card.get("type_line", "")
+    ):
         return rules.replace("Discard this card:", f"Discard {name}:")
     directory = SETTINGS.get("mtgjson")
     if not directory or not re.fullmatch(r"[a-z0-9]{2,8}", code):

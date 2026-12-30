@@ -60,7 +60,7 @@ def logical(entry):
             c.get("oracle_id")
             or c.get("_printed_name")
             or c.get("name")
-            or entry.path.stem
+            or Path(entry.filename).stem
         )
         .strip()
         .casefold()
@@ -118,7 +118,7 @@ def stamp(entry, options):
         ]
     )
     return Stamp(
-        c.get("_printed_name") or c.get("name") or entry.path.stem,
+        c.get("_printed_name") or c.get("name") or Path(entry.filename).stem,
         logical(entry),
         edition(c),
         digest(pictures),

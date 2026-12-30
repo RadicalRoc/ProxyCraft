@@ -1,34 +1,25 @@
 ---
-name: Bug Report
-about: Report a bug encountered in Photoshop.
-title: "[BUG] - Bug Title"
+name: Bug report
+about: Something went wrong in ProxyCraft
+title: "[Bug] "
 labels: bug
-assignees: Investigamer
-
 ---
 
-## Bug Description
+## What happened?
 
-A clear and concise description of the dysfunctional behavior encountered.
+Describe what you expected and what you saw.
 
-## How to Reproduce
+## How to reproduce
 
-1. I did ...
-2. I also ...
-3. And also ...
+1. Open a sample project or describe a minimal input.
+2. List the actions that reproduce the problem.
+3. Include the exact error text, if available.
 
-## System Details
+## Environment
 
-- Proxyshop version:
-- Photoshop version:
-- Using Python?:
-- If so, Python version:
-- Windows OS: (for example Win7, Win10, Win11, etc)
+- ProxyCraft version, Windows version and installation type (ZIP or source)
+- Interface language and export preset
+- For re-rendering, PhotoCraft version and template family
+- For print alignment, paper, scaling and duplex settings
 
-## Screenshots
-
-If applicable, add screenshots to demonstrate the issue.
-
-## Logs
-
-If applicable, add logs to demonstrate the issue (check `Proxyshop/logs/failed.txt`).
+For a card-specific issue, a public set code, collector number, language and face are usually enough. Please remove private deck links, access tokens, account names and local paths from reports or screenshots. Only attach material you have permission to share.

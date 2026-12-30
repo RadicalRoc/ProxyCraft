@@ -1,20 +1,18 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
-title: "[FEATURE] - Your feature title"
-labels: feature request
-assignees: MrTeferi
-
+about: Suggest an improvement to a ProxyCraft workflow
+title: "[Feature] "
+labels: enhancement
 ---
 
-**Is your feature request related to a problem? Please describe.**
-A clear and concise description of what the problem is. Ex. I'm always frustrated when [...]
+## What are you trying to print?
 
-**Describe the solution you'd like**
-A clear and concise description of what you want to happen.
+Describe a concrete task and the step that gets in the way.
 
-**Describe alternatives you've considered**
-A clear and concise description of any alternative solutions or features you've considered.
+## What should change?
 
-**Additional context**
-Add any other context or screenshots about the feature request here.
+Explain what you expect to see or do in the sheet editor, proofing tools or exported files.
+
+## How would you check the result?
+
+Include a small example if possible. Avoid private decks, personal information and unlicensed uploads.

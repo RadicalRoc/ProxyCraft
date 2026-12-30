@@ -64,9 +64,16 @@ class PrintWorkspaceTests(unittest.TestCase):
         )
         stack.enter_context(patch.object(Studio, "demo"))
         self.app = Studio(self.root, self.folder)
+        self.app.data_home = self.folder
         self.addCleanup(self.app.pool.shutdown, wait=True, cancel_futures=True)
         self.ui = self.app.workspace = BatchWindow(self.app, startup=True)
+        self.addCleanup(self.close_studio)
         self.root.update()
+
+    def close_studio(self):
+        self.ui.tools.close()
+        for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            self.root.tk.call("after", "cancel", timer)
 
     def report_exception(self, exception_type, exc, traceback):
         self.errors.append(exc)
@@ -87,7 +94,9 @@ class PrintWorkspaceTests(unittest.TestCase):
         ui = self.ui
         self.assertFalse(ui.paths)
         self.assertTrue(ui.force)
-        dialog = ui.deck("1 Sample (ABC) 17\n2 Sample (ABC) 23\nSideboard\n1 Sample (ABC) 44")
+        dialog = ui.deck(
+            "1 Sample (ABC) 17\n2 Sample (ABC) 23\nSideboard\n1 Sample (ABC) 44"
+        )
         dialog.search()
         self.wait_for(lambda: len(dialog.rows) == 2)
         dialog.set_all(False)
@@ -100,6 +109,10 @@ class PrintWorkspaceTests(unittest.TestCase):
         with patch.object(ui, "add_card") as add:
             ui.clicked(SimpleNamespace(x=(x0 + x1) / 2, y=(y0 + y1) / 2))
             add.assert_called_once_with()
+        x0, y0, x1, y1 = ui.targets[8]
+        with patch.object(ui, "add_card") as add:
+            ui.clicked(SimpleNamespace(x=(x0 + x1) / 2, y=(y0 + y1) / 2))
+            add.assert_called_once_with((False, 8))
         gallery = ui.add_card()
         gallery.name.insert(0, "2 Sample (ABC) 23 [de]")
         gallery.find()
@@ -109,7 +122,8 @@ class PrintWorkspaceTests(unittest.TestCase):
         gallery.buttons[0].invoke()
         self.wait_for(lambda: len(ui.images) == 3)
         self.assertEqual(
-            [e.card["collector_number"] for e in ui.choices.values()], ["17", "23", "23"]
+            [e.card["collector_number"] for e in ui.choices.values()],
+            ["17", "23", "23"],
         )
         self.assertEqual(len(ui.pages), 1)
         ui.single()
@@ -129,6 +143,37 @@ class PrintWorkspaceTests(unittest.TestCase):
         self.assertFalse(ui.paths)
         self.assertTrue(self.source.exists())
         self.assertFalse(self.errors)
+
+    def test_open_split_pdf_matches_actual_export_record(self):
+        ui = self.ui
+        ui.job = SimpleNamespace(
+            pdfs=[Path("Sheet-001.pdf"), Path("MDFC-001.pdf"), Path("MDFC-002.pdf")]
+        )
+        ui.pages = [("Vorderseite", [24])]
+        ui.tools.last_positions = {24: {"Platz": "MDFC 2 · Platz 5 ↔ 5"}}
+        with patch("os.startfile", create=True) as launch:
+            ui.open_sheet()
+            launch.assert_called_once_with(Path("MDFC-002.pdf"))
+
+    def test_sample_project_is_offline_and_uses_a_reserved_position_on_reprint(self):
+        from proxycraft.layout import move
+        from pypdf import PdfReader
+
+        ui, ws = self.ui, self.ui.tools
+        ui.target = self.folder
+        ws.sample()
+        self.wait_for(lambda: len(ui.images) == 3)
+        self.assertEqual(len(ws.rows()), 3)
+        self.assertEqual(ui.options().mode, "ready")
+        self.assertFalse(ui.options().online)
+        ws.replace_rows(move(ws.rows(), ui.options(), 0, 8))
+        ui.start([0])
+        self.wait_for(lambda: ui.job and not ui.busy)
+        self.assertEqual(len(ui.job.pdfs), 1)
+        self.assertIn("Platz 9", ui.job.records[0]["Platz"])
+        self.assertIn("50 mm", PdfReader(ui.job.pdfs[0]).pages[0].extract_text())
+        self.assertFalse(ws.printed)
+        self.assertEqual(len(ws.exported), 1)
 
     def test_only_use_fallback_after_explicit_selection(self):
         from proxycraft.batch import FrameReview, Result
