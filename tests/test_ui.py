@@ -175,6 +175,29 @@ class PrintWorkspaceTests(unittest.TestCase):
         self.assertFalse(ws.printed)
         self.assertEqual(len(ws.exported), 1)
 
+    def test_close_proof_during_pending_poll_and_redraw(self):
+        from proxycraft.dialogs import dialog
+        from proxycraft.proof_ui import View
+
+        win = dialog(self.ui.win, "Proof")
+        view = View(win)
+        self.root.update()
+        called = []
+        win.after(60, lambda: called.append("late"))
+        cancelled = win.after(120, lambda: called.append("cancelled"))
+        win.after_cancel(cancelled)
+        view.schedule()
+        tracked = set(win.pending_timers) | {view.timer}
+        win.dismiss()
+        self.root.update()
+        self.assertFalse(called)
+        self.assertFalse(win.pending_timers)
+        self.assertFalse(tracked.intersection(self.root.tk.call("after", "info")))
+        self.assertIsNone(view.split)
+        self.assertIsNone(view.mark)
+        self.assertIsNone(view.timer)
+        self.assertFalse(self.errors)
+
     def test_only_use_fallback_after_explicit_selection(self):
         from proxycraft.batch import FrameReview, Result
 

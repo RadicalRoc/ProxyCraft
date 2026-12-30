@@ -70,6 +70,15 @@ class TestProofer(unittest.TestCase):
         self.assertEqual(visible_box((0, 0), 1), (0, 0, 1, 1))
         self.assertEqual(visible_box((1, -1), 10), (0.875, 0, 1, 0.125))
 
+    def test_short_capital_stems_do_not_add_a_second_line(self):
+        source = Image.new("RGB", (744, 1040), "white")
+        pen = ImageDraw.Draw(source)
+        pen.rectangle((70, 666, 117, 671), fill="black")
+        pen.rectangle((70, 675, 173, 692), fill="black")
+        self.assertEqual(len(audit(source, source, face_data()).proof.rows), 2)
+        pen.rectangle((70, 666, 73, 692), fill="black")
+        self.assertEqual(len(audit(source, source, face_data()).proof.rows), 1)
+
     def test_token_scan_ignores_art_and_low_type_line(self):
         source = block([347, 221], dy=116)
         changed = source.copy()

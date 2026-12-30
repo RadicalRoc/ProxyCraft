@@ -85,6 +85,17 @@ class View:
         self.photo = []
         self.timer = None
         self.geom = None
+        c.bind("<Destroy>", self.release)
+
+    def release(self, event):
+        # A future may still hold the Python controller. Dispose of Tk
+        # variables and images on the UI thread, not during worker-side GC.
+        if self.timer:
+            self.canvas.after_cancel(self.timer)
+            self.timer = None
+        self.data = None
+        self.photo.clear()
+        self.split = self.mark = None
 
     def reset(self):
         self.zoom = 1
@@ -256,9 +267,15 @@ class Proof:
         self.source = label(foot, "", 9, color=TEXT)
         self.source.pack(side="left")
         self.viewer = View(w)
+        w.bind("<Destroy>", self.release)
         w.bind("<Left>", lambda _: self.step(-1))
         w.bind("<Right>", lambda _: self.step(1))
         self.load()
+
+    def release(self, event):
+        if event.widget is self.win and self.next_task:
+            self.next_task.cancel()
+            self.next_task = None
 
     def step(self, delta):
         rows = self.ws.rows()
@@ -444,6 +461,7 @@ class TypeEditor:
         panel = tk.Frame(w, bg=PAPER)
         panel.pack(fill="both", expand=True, pady=9, padx=(0, 9))
         self.viewer = View(panel, split=True)
+        w.bind("<Destroy>", self.release)
         self.preview()
 
     def reset(self):
@@ -470,6 +488,13 @@ class TypeEditor:
             k: float(v.get().strip().replace(",", ".")) for k, v in self.tuning.items()
         }
         return edit_face(self.original, self.side, updates=update, adjustment=changes)
+
+    def release(self, event):
+        if event.widget is self.win:
+            if self.next_task:
+                self.next_task.cancel()
+                self.next_task = None
+            self.tuning.clear()
 
     def preview(self, commit=False):
         try:

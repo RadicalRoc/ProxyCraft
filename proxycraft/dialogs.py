@@ -14,8 +14,38 @@ DANGER = "#aa4b13"
 MINT = "#89efe0"
 
 
+class Dialog(tk.Toplevel):
+    """Keep window-owned worker polls out of Tcl after a dialog closes."""
+
+    def __init__(self, *args, **kw):
+        self.pending_timers = set()
+        super().__init__(*args, **kw)
+
+    def after(self, ms, func=None, *args):
+        if func is None:
+            return super().after(ms)
+
+        def fire():
+            self.pending_timers.discard(timer)
+            func(*args)
+
+        timer = super().after(ms, fire)
+        self.pending_timers.add(timer)
+        return timer
+
+    def after_cancel(self, timer):
+        self.pending_timers.discard(timer)
+        return super().after_cancel(timer)
+
+    def destroy(self):
+        for timer in tuple(self.pending_timers):
+            self.after_cancel(timer)
+        super().destroy()
+        self.dismiss = None
+
+
 def dialog(parent, title, size=(800, 570), minimum=(610, 440)):
-    window = tk.Toplevel(parent, bg=PAPER)
+    window = Dialog(parent, bg=PAPER)
     window.title(f"ProxyCraft    /    {title}")
     window.transient(parent)
     w, h = size

@@ -126,6 +126,23 @@ def measure(image, card):
         )
         if not lines or sum(r.width > 617 for r in lines) > len(lines) / 2:
             continue
+        # A short word can leave only a few vertical stems between the tops
+        # of its capitals and the x-height. Count the two bands as one when
+        # several uninterrupted columns of ink physically join them.
+        if len(lines) > 1:
+            joined = []
+            for upper, lower in zip(lines, lines[1:]):
+                if (
+                    upper.width < min(100, lower.width)
+                    and lower.baseline - upper.baseline <= 25
+                ):
+                    strip = pixels[
+                        upper.baseline - 2 : lower.baseline - 5, 64 : 64 + upper.width
+                    ]
+                    if np.count_nonzero((strip < cutoff).all(axis=0)) >= 3:
+                        continue
+                joined.append(upper)
+            lines = (*joined, lines[-1])
         heights = []
         for row in lines:
             y = row.baseline
