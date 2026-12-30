@@ -511,6 +511,13 @@ def export_text(entries):
             or not all(card.get(k) for k in ("set", "collector_number", "name"))
             or card.get("lang") not in {"en", "de"}
             or entry.art
+            or entry.second_art
+            or entry.back
+            or entry.slot is not None
+            or entry.locked
+            or entry.second_locked
+            or card.get("_type_adjust")
+            or any(f.get("_custom_text") or f.get("_type_adjust") for f in card.get("card_faces", []))
             or entry.direct
             or entry.side
             or card.get("_custom_text")

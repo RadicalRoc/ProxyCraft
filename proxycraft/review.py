@@ -15,6 +15,8 @@ from proxycraft.sources import PROVIDERS
 
 
 def inspect_face(entry,opt):
+    from proxycraft.style import apply_style
+    entry = apply_style(entry, opt)
     if not entry.card or (entry.direct and opt.mode!="force"):
         return ("Prüfen" if opt.mode=="force" else "Direkt",entry.path.stem,"–","–","–","Edition wählen" if opt.mode=="force" else "Bestand")
     card=face(entry.card,entry.side)
@@ -42,6 +44,10 @@ def inspect_face(entry,opt):
         else:
             img,source=select(card,opt.online,extracted)
             size=img.size
+        if card.get("_crop"):
+            from proxycraft.style import checked_crop
+            x,y,r,b=checked_crop(card["_crop"])
+            size=round(size[0]*(r-x)), round(size[1]*(b-y))
         ai=opt.upscale
         if ai=="auto":
             ai="2x" if auto_needed(size,opt.dpi) and size[0]*size[1]*16<=85000000 else "off"
@@ -50,7 +56,7 @@ def inspect_face(entry,opt):
             rating = "Teil"
         else:
             rating="Hoch" if native_ppi(size)>=600 else "Mittel" if native_ppi(size)>=400 else "Klein"
-        return (rating,label,source,f"{size[0]} × {size[1]}",{"off":"–","2x":"2×","4x":"4×"}[ai],layout)
+        return (rating,label,source,f"{size[0]} × {size[1]} · {native_ppi(size)} ppi",{"off":"–","2x":"2×","4x":"4×"}[ai],layout)
 
 
 def quality_window(parent):
@@ -116,7 +122,7 @@ def quality_window(parent):
     table.configure(yscrollcommand=scroll.set)
     scroll.pack(side="right",fill="y")
     table.pack(fill="both",expand=True)
-    for title,width in zip(titles,[45,78,300,245,105,43,145]):
+    for title,width in zip(titles,[45,78,275,201,158,43,141]):
         table.heading(title,text=title,anchor="w")
         table.column(title,width=width,minwidth=38,stretch=title in ("Karte und Edition","Bildquelle"),anchor="w")
     for level,color in [("Hoch",TEAL),("Teil","#275b85"),("Mittel","#805906"),("Klein","#99491f"),("Prüfen","#ad2c28")]:

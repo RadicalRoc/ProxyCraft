@@ -15,6 +15,9 @@ from PIL import Image, ImageOps
 from proxycraft.catalog import face, locate, printing, resolve, token_filename, match_token, search
 from proxycraft.engine import render, session, special_layout, validate
 from proxycraft.sheets import SheetWriter, geometry, SLOTS, DUPLEX_GAP, reverse_slot
+from proxycraft import render_cache
+from proxycraft.layout import custom_back, placements, reposition, two_faces
+from proxycraft.style import apply_style
 
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"}
 FORMATS = IMAGES | {".pdf", ".pcraft", ".json"}
@@ -42,6 +45,12 @@ class Options:
     profile: Path | None = None
     color_transform: object = None
     standard_frames: bool = False
+    cache: bool = False
+    preset: str = "custom"
+    modern: bool = False
+    hide_flavor: bool = False
+    back: Path | None = None
+    calibration: object = None
 
 
 @dataclass
@@ -161,16 +170,23 @@ class Entry:
     art: Path | None = None
     reason: str = "Fertige Karte"
     direct: bool = False
+    # A slot is relative to the single-sided or the duplex run, starting at 0.
+    slot: int | None = None
+    back: Path | None = None
+    second_art: Path | None = None
+    locked: bool = False
+    second_locked: bool = False
 
 
 def modal(entry):
-    return bool(entry and entry.card and entry.card.get("layout") == "modal_dfc")
+    return two_faces(entry)
 
 
 def paired_face(entry, side):
     if entry.side == side:
         return entry
-    return replace(entry, side=side, art=None, direct=False)
+    return replace(entry, side=side, art=entry.second_art, second_art=entry.art,
+                   locked=entry.second_locked, second_locked=entry.locked, direct=False)
 
 
 def restore_choices(logfile, paths, cancel, opt=None):
@@ -584,7 +600,13 @@ def prepare(entry, index, out, opt, progress, record, check, parts):
 
     if opt.mode == "force":
         card = dict(card, _raster=False)
-    return render(
+    cache_key = None
+    if opt.cache and parts:
+        cache_key = render_cache.render_key(card, side, art, opt)
+        if render_cache.reuse(cache_key, target, opt.layered, parts, record):
+            progress("Cache · " + ident)
+            return target
+    result = render(
         card,
         None,
         art,
@@ -602,6 +624,12 @@ def prepare(entry, index, out, opt, progress, record, check, parts):
         color_transform=opt.color_transform,
         standard_frames=opt.standard_frames,
     )[0]
+    if cache_key:
+        try:
+            render_cache.store(cache_key, result, opt.layered, parts, record)
+        except OSError:
+            progress("Cache nicht verfügbar")
+    return result
 
 
 def add_face(writer, entry, index, out, opt, progress, record, check):
@@ -617,6 +645,8 @@ def add_face(writer, entry, index, out, opt, progress, record, check):
             record["Sonderrahmen"]=message
         elif message.startswith("Hybrid-PDF"):
             record["Schrift"]=message
+        elif message.startswith("Schriftkorrektur"):
+            record["Schriftkorrektur"] = message
         elif message.startswith(("Zeilen nach Druckvorlage", "Flavortext nach Druckvorlage",
                                  "Automatischer Zeilenumbruch")):
             record["Umbruch"] = message
@@ -674,7 +704,7 @@ def add_pair(fronts, backs, entry, index, out, opt, progress, record, check):
                 spool, _ = writer.items.pop()
                 writer.overlays.pop(spool, None)
         raise
-    for key in ("Bildquelle", "Skalierung", "Feinschärfung", "Sonderrahmen", "Schrift",
+    for key in ("Bildquelle", "Skalierung", "Feinschärfung", "Sonderrahmen", "Schrift", "Cache", "Schriftkorrektur",
                 "Umbruch", "Schriftmaße", "Rasterebenen", "Wortlaut"):
         if key in back_record:
             record[key+" Rückseite"]=back_record[key]
@@ -738,6 +768,7 @@ def check_frames(entries, opt, notify, check):
     alternate, blocked = {}, {}
     checked = {}
     for i, entry in enumerate(entries):
+        entry = apply_style(entry, opt)
         sides = (0, 1) if opt.duplex and modal(entry) else (entry.side,)
         for side in sides:
             check()
@@ -767,6 +798,16 @@ def check_frames(entries, opt, notify, check):
         raise FrameReview(entries, blocked or alternate, not blocked)
 
 
+def pair_label(pos):
+    return f"MDFC {pos // SLOTS + 1} · Platz {pos % SLOTS + 1} ↔ {reverse_slot(pos % SLOTS) + 1}"
+
+
+def write_records(log, records):
+    for record in records:
+        print("   |   ".join(f"{k} = {v}" for k, v in record.items()), file=log)
+    log.flush()
+
+
 def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *, preflight=False):
     """notify(index, message) is called from the worker. Index -1 means the PDF phase."""
     if opt.mode not in {"auto", "ready", "render", "force"} or not paths:
@@ -789,6 +830,7 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *,
     job = Result(destination(target), [], [])
     out = job.folder / "Karten"
     out.mkdir()
+    logged = False
     with (job.folder / "Protokoll.txt").open("w", encoding="utf-8-sig") as log:
         print(
             f"A4 · 63 × 88 mm · Abstand {opt.gap:g} mm · Vinyl für Bilder {'an' if opt.vinyl else 'aus'} · {opt.dpi} ppi beim Rendern"
@@ -801,13 +843,16 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *,
         )
         try:
             with TemporaryDirectory(dir=job.folder) as temp:
-                sheet = SheetWriter(temp, vinyl=opt.vinyl, check=check, gap=opt.gap,color_transform=opt.color_transform)
+                config = dict(vinyl=opt.vinyl, check=check, color_transform=opt.color_transform,
+                              calibration=opt.calibration, preset=opt.preset)
+                sheet = SheetWriter(temp, gap=opt.gap, **config)
                 fronts, backs = [
-                    SheetWriter(Path(temp) / name, vinyl=opt.vinyl, check=check, gap=DUPLEX_GAP,color_transform=opt.color_transform)
+                    SheetWriter(Path(temp) / name, gap=DUPLEX_GAP, **config)
                     for name in ("front", "back")
                 ]
                 for writer in (fronts, backs):
                     writer.directory.mkdir()
+                placed = []
                 for i, path in enumerate(paths):
                     check()
                     p = path.path if isinstance(path, Entry) else Path(path)
@@ -819,19 +864,31 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *,
 
                     progress("Prüfen …")
                     try:
-                        entry = path if isinstance(path, Entry) else plan(p, opt)
+                        entry = apply_style(path if isinstance(path, Entry) else plan(p, opt), opt)
                         if opt.duplex and entry.reason == "MDFC · Ausgabe prüfen":
                             raise ValueError(
                                 "MDFC mit mehreren Drucken. Vor dem Wenden die Ausgabe wählen."
                             )
                         if opt.duplex and modal(entry):
                             add_pair(fronts, backs, entry, i + 1, out, opt, progress, record, check)
+                        elif back := custom_back(entry, opt):
+                            if back.suffix.lower() not in IMAGES | {".pdf"}:
+                                raise ValueError("Invalid card back")
+                            backs.append(back)
+                            try:
+                                add_face(fronts, entry, i + 1, out, opt, progress, record, check)
+                            except Exception:
+                                backs.items.pop()
+                                raise
+                            record["Rückseite"] = back.name
+                            record["Platz"] = pair_label(len(fronts.items) - 1)
                         else:
                             ppi = add_face(sheet, entry, i + 1, out, opt, progress, record, check)
                             pos = len(sheet.items) - 1
                             record["Platz"] = f"Bogen {pos // SLOTS + 1} · Platz {pos % SLOTS + 1}"
                             if ppi:
                                 record["Platz"] += f" · {ppi} ppi"
+                        placed.append((entry, record))
                         status = record["Platz"]
                         if record["Verfahren"] == "Original beibehalten":
                             status = "Original · " + status
@@ -846,12 +903,21 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *,
                         record["Prüfen"] = " ".join(str(exc).split()) or type(exc).__name__
                         notify(i, "Prüfen · " + record["Prüfen"])
                     job.records.append(record)
-                    print(
-                        "   |   ".join(f"{k} = {v}" for k, v in record.items()),
-                        file=log,
-                        flush=True,
-                    )
                 check()
+                cells = placements([entry for entry, _ in placed], opt)
+                for (_, row), (duplex, pos) in zip(placed, cells):
+                    if duplex:
+                        row["Platz"] = pair_label(pos)
+                    else:
+                        row["Platz"] = re.sub(r"^Bogen \d+ · Platz \d+",
+                            f"Bogen {pos // SLOTS + 1} · Platz {pos % SLOTS + 1}", row["Platz"])
+                normal = [pos for pair, pos in cells if not pair]
+                paired = [pos for pair, pos in cells if pair]
+                reposition(sheet, normal)
+                reposition(fronts, paired)
+                reposition(backs, paired)
+                write_records(log, job.records)
+                logged = True
                 if opt.mode == "force" and job.count != len(paths):
                     print("Keine Druck-PDF erstellt. Fehlgeschlagene Karten prüfen.", file=log)
                     return job
@@ -882,9 +948,13 @@ def run(paths, target, opt=Options(), notify=lambda *args: None, cancel=None, *,
                         job.pdfs.append(pdf)
                         print(name, file=log)
         except Stopped:
+            if not logged:
+                write_records(log, job.records)
             job.stopped = True
             print("Abgebrochen. Nur die oben genannten PDFs wurden fertiggestellt.", file=log)
         except Exception as exc:
+            if not logged:
+                write_records(log, job.records)
             print("Auftrag fehlgeschlagen –", exc, file=log)
             raise
         if not any(out.iterdir()):

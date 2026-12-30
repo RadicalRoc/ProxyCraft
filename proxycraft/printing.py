@@ -41,6 +41,11 @@ def _comparison(text, card):
         )
     if "Creature" in card.get("type_line", ""):
         text = text.replace("this creature", name)
+        # Some Oracle updates shortened a legendary creature's self-reference.
+        # Only accept a matching edition record and a measured full-line fit.
+        if "Legendary" in card["type_line"] and ", " in name:
+            short = name.split(", ",1)[0]
+            text = re.sub(r"(?m)^"+re.escape(short)+r"(?= gets [+-]\d)",lambda _:name,text)
     text = re.sub(r"\b(enter|enters) the battlefield\b", r"\1", text)
     text = text.replace("converted mana cost", "mana value")
     text = text.replace("then shuffle your library.", "then shuffle.")

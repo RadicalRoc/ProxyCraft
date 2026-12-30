@@ -128,14 +128,15 @@ def store_result(path, image=None, source=None, url=None):
         temp.unlink(missing_ok=True)
 
 
-def remote(card, ref, reference_bytes):
+def remote(card, ref, reference_bytes, *, refresh=False, offer=None, cached_only=False, cancel=None):
+    """Return one verified match or offer every verified result for explicit selection."""
     ident = identity(card)
     if not ident or not card.get("artist") or not card.get("name"):
         return None, "keine eindeutige Kennung"
     old_key = hashlib.sha256(reference_bytes + repr((*ident, card["artist"], card["name"])).encode()).hexdigest()
     # Previous positive matches are usable. A previous miss only covered one source.
     legacy = CACHE / (old_key + ".png")
-    if old_key not in EXCLUDED_LEGACY and legacy.is_file():
+    if not refresh and old_key not in EXCLUDED_LEGACY and legacy.is_file():
         try:
             return rgb(legacy), "MTGPics"
         except IMAGE_ERRORS:
@@ -144,19 +145,28 @@ def remote(card, ref, reference_bytes):
     key = hashlib.sha256(repr(context).encode()).hexdigest()
     cached = CACHE / "v2" / (key + ".png")
     miss = cached.with_suffix(".miss")
-    if cached.is_file():
+    if not refresh and cached.is_file():
         try:
             img = rgb(cached)
             if img.info.get("Provider") and img.info.get("SourceURL") not in EXCLUDED_URLS:
                 return img, img.info["Provider"]
         except IMAGE_ERRORS:
             pass
-    if miss.exists() and time.time() - miss.stat().st_mtime < 86400:
+    if not refresh and miss.exists() and time.time() - miss.stat().st_mtime < 86400:
+        return None, "kein sicherer Treffer"
+    if cached_only:
         return None, "kein sicherer Treffer"
     errors = []
     best = None
     score = 0
-    for provider, url in candidates(card, ident, errors):
+    results=iter(candidates(card, ident, errors))
+    while not (cancel and cancel.is_set()):
+        try:
+            provider,url=next(results)
+        except StopIteration:
+            break
+        if cancel and cancel.is_set():
+            return None,"Abgebrochen"
         if url in EXCLUDED_URLS:
             continue
         try:
@@ -171,6 +181,8 @@ def remote(card, ref, reference_bytes):
         if result is None:
             continue
         image, coverage = result
+        if offer is not None:
+            offer(image, provider, url, coverage)
         # Prefer coverage in a close race. Do not churn providers over rounding noise.
         value = image.width * coverage ** .5
         if value > score * 1.01:
@@ -178,20 +190,24 @@ def remote(card, ref, reference_bytes):
             if coverage < .995:
                 source += f" · Teilmotiv {coverage:.0%}"
             best, score, chosen = image, value, url
+    if cancel and cancel.is_set():
+        return None,"Abgebrochen"
     if best is not None:
         best.info.update(Provider=source, SourceURL=chosen)
-        try:
-            store_result(cached, best, source, chosen)
-        except OSError:
-            pass
+        if not refresh:
+            try:
+                store_result(cached, best, source, chosen)
+            except OSError:
+                pass
         return best, source
     if errors:
         return None, "Suche unvollständig"
-    store_result(miss)
+    if not refresh:
+        store_result(miss)
     return None, "kein sicherer Treffer"
 
 
-def select(card, online=True, extracted=None):
+def select(card, online=True, extracted=None, *, cached_only=False):
     urls = card.get("image_uris") or {}
     url = urls.get("art_crop")
     if not url and not extracted:
@@ -224,7 +240,8 @@ def select(card, online=True, extracted=None):
             except IMAGE_ERRORS:
                 pass
         try:
-            found, reason = remote(card, ref, data)
+            found, reason = (remote(card,ref,data,cached_only=True) if cached_only
+                             else remote(card, ref, data))
             if found and found.width > best.width:
                 best, source = found, reason
             elif not found and best is ref and reason == "Suche unvollständig":

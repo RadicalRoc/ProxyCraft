@@ -7,13 +7,16 @@ from tkinter import filedialog, ttk
 
 from proxycraft.catalog import face, standard_frame, template_spec
 from proxycraft.decks import read_deck, read_file, resolve_deck
+from proxycraft.i18n import t,tr
+from proxycraft.project import canonical_link
 
 
 class DeckImport:
-    def __init__(self, parent, initial=""):
+    def __init__(self, parent, initial="", *, updating=False):
         from proxycraft.batch_ui import INK, PAPER, TEAL, button, text
 
         self.parent = parent
+        self.updating = updating
         self.cancel = Event()
         self.rows = []
         self.checked = set()
@@ -38,8 +41,8 @@ class DeckImport:
         self.action = button(footer, "Karten suchen", self.search, True)
         self.action.pack(side="right")
         self.back = button(footer, "‹ Eingabe", self.edit)
-        self.append = tk.BooleanVar(value=bool(parent.paths))
-        if parent.paths:
+        self.append = tk.BooleanVar(value=bool(parent.paths) and not updating)
+        if parent.paths and not updating:
             previous = "1 Karte" if len(parent.paths) == 1 else f"{len(parent.paths)} Karten"
             tk.Checkbutton(
                 footer, variable=self.append, bg=PAPER, fg=INK, text=f"An {previous} anhängen"
@@ -59,6 +62,10 @@ class DeckImport:
             9,
             fg=TEAL,
         ).pack(anchor="w", pady=(0, 7))
+        self.remember=tk.BooleanVar(value=bool(updating and initial))
+        tk.Checkbutton(form, bg=PAPER,fg=INK,anchor="w",variable=self.remember,
+            text=t("Remember public link in this project for updates",
+                   "Öffentlichen Link für Updates im Projekt speichern")).pack(side="bottom",fill="x")
         choices = tk.Frame(form, bg=PAPER)
         choices.pack(side="bottom", fill="x", pady=(7, 0))
         self.side = tk.BooleanVar(value=False)
@@ -172,7 +179,7 @@ class DeckImport:
         self.win.destroy()
         # A pending worker may hold a closure until a later GC cycle. Release
         # Tk variables immediately while still on the UI thread.
-        self.append = self.side = self.tokens = self.standard = None
+        self.append = self.side = self.tokens = self.standard = self.remember = None
         self.parent.win.grab_set()
 
     def search(self):
@@ -291,7 +298,8 @@ class DeckImport:
             self.table.item(
                 str(i), tags=("off" if not use else "chosen" if row.card else "missing",)
             )
-        self.action.configure(text=f"{count} übernehmen", state="normal" if count else "disabled")
+        self.action.configure(text=t(f"Compare {count}",f"{count} vergleichen") if self.updating
+            else t(f"Import {count}",f"{count} übernehmen"), state="normal" if count else "disabled")
         noun = "1 Karte" if count == 1 else f"{count} Karten"
         pending = "eine Karte" if missing == 1 else f"{missing} Karten"
         special = sum(self.rows[i].spec.quantity for i in self.checked & self.special)
@@ -310,8 +318,28 @@ class DeckImport:
         matches = [row for i, row in enumerate(self.rows) if i in self.checked]
         if not matches:
             return
+        link=""
+        if self.remember.get():
+            try:
+                link=canonical_link(self.input.get("1.0","end-1c").strip())
+            except ValueError:
+                pass
         try:
+            if self.updating:
+                from proxycraft.decks import snapshot
+                from proxycraft.library import apply_saved
+                incoming=apply_saved(snapshot(matches), self.parent.tools.root)
+                standard=self.standard.get()
+                self.close()
+                self.parent.tools.preview_refresh(incoming,link,standard)
+                return
+            primary=not self.parent.paths or not self.append.get()
             self.parent.add_matches(matches, append=self.append.get())
+            if primary:
+                self.parent.tools.link=link
+            elif self.parent.tools.link:
+                self.parent.tools.link=""
+            self.parent.tools.changed()
         except (ValueError, OSError) as exc:
             self.status.configure(text=str(exc))
             return

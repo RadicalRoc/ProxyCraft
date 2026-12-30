@@ -459,6 +459,8 @@ def resolve(name, art, lang="en"):
 
 
 def template_spec(c):
+    if c.get("_modern") and (modern := standard_frame(c)):
+        return modern
     if c.get("_reference"):
         return "reference"
     kind = c.get("type_line", "")

@@ -27,7 +27,14 @@ def rebuild(card, reference, dest, style):
 
     def label(role, value, box, baseline, size, font="Beleren Proxy", white=False):
         x, y, r, b = box
-        ink = read(box, white)
+        if role == "Type" and y == 859:
+            # Halftone scans can have isolated dark dots everywhere. The
+            # rightmost area belongs to the set symbol, not the type line.
+            area = cv2.GaussianBlur(gray[y:b, x:r], (3, 3), 0.94)
+            ink = area < min(118, np.median(area) * .68)
+            mask[y:b, x:r] |= ink.astype(np.uint8) * 255
+        else:
+            ink = read(box, white)
         xs = np.flatnonzero(ink.sum(0) >= 2)
         ys = np.flatnonzero(ink.sum(1) >= 4)
         if not len(xs) or not len(ys) or not 13 <= np.ptp(ys) <= 41:
@@ -127,9 +134,12 @@ def rebuild(card, reference, dest, style):
                     edition == ("ttrc", "1"),
                 )
             if flavor:
-                block(flavor, (60, 886, 683, 933), "Flavor")
+                # With no rules the entire box belongs to the quotation and attribution.
+                if original:
+                    flavor = re.sub(r'"([^"\n]+)"', r"“\1”", flavor)
+                block(flavor, (60, 886 if rules else 775, 683, 933), "Flavor")
         else:
-            label("Type", kind, (58, 859, 646, 901), 889, 35)
+            label("Type", kind, (58, 859, 608, 901), 889, 35)
             aperture = (31, 122, 713, 839)
     elif layout == "class" and len(rules.splitlines()) == 6 and not flavor and not pt:
         aperture = (58, 118, 370, 870)

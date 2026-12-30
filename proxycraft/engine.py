@@ -341,6 +341,34 @@ def classic_credits(cmd, legal, card):
     put("Collector", f"{number} • {code}" if number and code else "")
 
 
+def adjust_body(cmd, body, raw, box, creature, modal):
+    """Apply point sizes and physical offsets to a live type layer, before resizing."""
+    from proxycraft.style import checked_adjustment
+    data = checked_adjustment(raw)
+    if not data:
+        return
+    before = cmd("type.info", layer=body)
+    values = {k: data[k] for k in ("size", "leading") if k in data}
+    if values:
+        cmd("type.setStyle", layer=body, **values)
+    info = cmd("type.info", layer=body)
+    dx, dy = [round(data.get(axis, 0) * 1200 / 25.4) for axis in ("x", "y")]
+    x0, y0, x1, y1 = info["bounds"]
+    bx, by, bw, bh = box
+    if (not info["lines"] or info["lines"][-1]["end"] < before["lines"][-1]["end"]
+        or x0 + dx < bx or x1 + dx > bx + bw or y0 + dy < by or y1 + dy > by + bh
+        or (modal and y1 + dy > 3830)):
+        raise ValueError("Text passt nicht vollständig in das Textfeld.")
+    if creature:
+        a, _, _, d, x, y = info["transform"]
+        for line in info["lines"]:
+            if (x + dx + a * line["x1"] > 2420 and
+                y + dy + d * (line["baseline"] + line["descent"]) > 3830):
+                raise ValueError("Text überdeckt Stärke/Widerstand.")
+    if dx or dy:
+        cmd("type.edit", layer=body, move=[dx,dy])
+
+
 def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True, dest=None):
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
@@ -644,6 +672,9 @@ def compose(rpc, card, art, template, dpi, icon_file, progress, *, sharpen=True,
             else:
                 progress("Automatischer Zeilenumbruch")
             cmd("type.edit", layer=body, move=[0, round((top + bottom - y0 - y1) / 2)])
+        if adjustment := card.get("_type_adjust"):
+            adjust_body(cmd, body, adjustment, box, pt, modal)
+            progress("Schriftkorrektur · " + " · ".join(f"{k} {v:g}" for k,v in adjustment.items()))
         if separate:
             info = cmd("type.info", layer=body)
             offset = divider_offset(info, boundary, divider["bounds"])
@@ -799,6 +830,8 @@ def special_layout(card, art, dest, folder=None, standard=False):
     from proxycraft.special import rebuild
 
     ref = reference(card, dest)
+    if card.get("_hidden_flavor"):
+        card = dict(card,flavor_text=card["_hidden_flavor"])
     try:
         plan = reconstruct(card, ref, dest) if not art else None
         if plan:
@@ -857,6 +890,8 @@ def fallback(rpc, card, art, dest, dpi, mode, progress, *, online=True, sharpen=
         fit=False,
         smartObject=False,
     )
+    if plan and card.get("_hidden_flavor"):
+        plan = (plan[0], [line for line in plan[1] if not line.role.startswith("Flavor")], plan[2])
     name_mask = typeset(rpc, plan, width, height, ww * k, hh * k, dpi) if plan else None
     if window:
         x, y, w, h = window
@@ -939,6 +974,10 @@ def render(
             except ValueError:
                 source = template
         else:
+            if card.get("_type_adjust"):
+                raise ValueError("Schriftkorrekturen benötigen eine passende PSD-Vorlage.")
+            if art and prepared and not prepared[2]:
+                raise ValueError("Sonderlayout ohne sicheres Bildfenster. Eigene Illustration abwählen.")
             source = dest / "original.png"
         name_mask = None
         with session(source, art or source, dest) as rpc:

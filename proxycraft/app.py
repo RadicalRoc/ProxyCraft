@@ -19,6 +19,7 @@ from proxycraft.catalog import printing as lookup
 from proxycraft.assets import UPSCALE_MODES
 from proxycraft.engine import CLI, ROOT, render, validate, dimensions
 from proxycraft.fullart import candidate
+from proxycraft.i18n import preferred, set_language, t, tr
 
 
 def output_file(folder, card, dpi):
@@ -659,27 +660,78 @@ class Studio:
             self.show(im)
 
 
-def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400,
-        online=True, sharpen=True, deck=None):
+def desktop():
+    from proxycraft.catalog import ROOT
+    try:
+        from tkinterdnd2 import TkinterDnD
+    except ImportError:
+        TkinterDnD = None
     root = tk.Tk()
-    from proxycraft.batch_ui import BatchWindow
+    if TkinterDnD:
+        try:
+            root.TkdndVersion=TkinterDnD._require(root)
+        except (RuntimeError,tk.TclError):
+            pass
+    if os.name == "nt":
+        try:
+            root.iconbitmap(default=str(ROOT/"assets/ProxyCraft.ico"))
+        except tk.TclError:
+            pass
+    root.icon_image = ImageTk.PhotoImage(Image.open(ROOT/"assets/ProxyCraft.png").resize((64,64)))
+    root.iconphoto(True, root.icon_image)
+    return root
 
-    app = Studio(root, folder, template)
-    app.online.set(online)
-    app.sharpen.set(sharpen)
-    app.dpi.set(dpi)
-    app.update_dpi()
-    if template is None:
-        app.workspace = BatchWindow(
-            app, startup=True, source=source, selection=selection, render_all=render_all
-        )
-        if deck:
-            root.after_idle(lambda: app.workspace.deck(deck))
-    root.mainloop()
+
+def gui(template, folder, source=None, selection=None, render_all=True, dpi=2400,
+        online=True, sharpen=True, deck=None, project=None):
+    from proxycraft.batch_ui import BatchWindow
+    if os.name=="nt":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RadicalRoc.ProxyCraft")
+    previous=None
+    while True:
+        root=desktop()
+        app=Studio(root,folder,template)
+        app.autosave=True
+        app.online.set(online)
+        app.sharpen.set(sharpen)
+        app.dpi.set(dpi)
+        app.update_dpi()
+        if template is None:
+            app.workspace = ui = BatchWindow(
+                app, startup=True, source=None if previous else source,
+                selection=None if previous else selection, render_all=render_all
+            )
+            if previous:
+                state, ui.tools.file, ui.target, dirty, ui.tools.history = previous
+                ui.tools.apply(state,clean=not dirty)
+            elif project:
+                root.after_idle(lambda: ui.tools.open_project(project))
+            elif deck:
+                root.after_idle(lambda: ui.deck(deck))
+            elif not source and ui.tools.recovery.exists():
+                ui.status.configure(text=t("Project → Recover last session","Projekt → Letzte Sitzung wiederherstellen"))
+        root.mainloop()
+        if not hasattr(app,"restart"):
+            break
+        previous=app.restart
+        if not ui.tools.close():
+            del app.restart
+            root.mainloop()
+            break
+        ui.token+=1
+        ui.generation+=1
+        app.pool.shutdown(wait=False,cancel_futures=True)
+        for timer in root.tk.splitlist(root.tk.call("after","info")):
+            root.after_cancel(timer)
+        root.destroy()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project_file",type=Path,nargs="?",help="Open a .proxycraft project")
+    parser.add_argument("--project",type=Path,help="Open a .proxycraft project")
+    parser.add_argument("--language",choices=("de","en"),default=preferred(),help="Interface language")
     parser.add_argument("--version", action="version", version=f"ProxyCraft {VERSION}")
     parser.add_argument("--deck", help="Moxfield- oder Archidekt-Link oder Pfad zu einer Textdatei")
     parser.add_argument("--template", type=Path)
@@ -704,6 +756,11 @@ def main():
     parser.add_argument("--back", action="store_true")
     parser.add_argument("--png-only", action="store_true")
     args = parser.parse_args()
+    set_language(args.language)
+    project=args.project or args.project_file
+    if project and (project.suffix.lower()!=".proxycraft" or (args.project and args.project_file) or
+                    any((args.template,args.source,args.selection,args.name,args.deck,args.card,args.art,args.out))):
+        parser.error(t("Choose one .proxycraft project.","Eine .proxycraft-Datei angeben."))
     if args.deck:
         from proxycraft.decks import read_file, deck_endpoint
 
@@ -718,7 +775,7 @@ def main():
             parser.error(str(exc))
     if not any((args.card, args.name, args.art, args.out)):
         gui(args.template, args.folder, args.source, args.selection, args.render_all, args.dpi,
-            not args.no_art_search, not args.no_sharpen, deck=args.deck)
+            not args.no_art_search, not args.no_sharpen, deck=args.deck, **({"project":project} if project else {}))
         return
     if not args.out:
         parser.error("--out fehlt")

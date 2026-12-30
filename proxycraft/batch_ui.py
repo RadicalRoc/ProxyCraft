@@ -32,6 +32,10 @@ from proxycraft.decks import (
     CardSpec, Match, MAX_COPIES, export_text, gallery_prints, gallery_spec, requested_side, snapshot,
 )
 from proxycraft.deck_ui import DeckImport
+from proxycraft.dialogs import INK, TEAL, PAPER
+from proxycraft.i18n import t, tr
+from proxycraft.layout import by_page, placements, custom_back
+from proxycraft.workspace import Workspace
 
 MODES = {
     "auto": "Automatik",
@@ -40,15 +44,12 @@ MODES = {
     "force": "Immer alle neu rendern",
 }
 
-INK = "#142537"
-TEAL = "#126f66"
-PAPER = "#f4f6f5"
 
 
 def button(parent, label, command, accent=False):
     return tk.Button(
         parent,
-        text=label,
+        text=tr(label),
         command=command,
         bg=TEAL if accent else "#dfe8e9",
         fg="white" if accent else INK,
@@ -66,7 +67,7 @@ def text(parent, value="", size=10, bold=False, fg=INK, **kw):
     return tk.Label(
         parent,
         bg=parent["bg"],
-        text=value,
+        text=tr(value),
         anchor="w",
         fg=fg,
         font=("Segoe UI", size, "bold" if bold else "normal"),
@@ -312,7 +313,9 @@ class Editions:
 
     def direct(self):
         try:
-            self.parent.choices[self.index] = plan(self.original, Options(mode="ready"))
+            direct = plan(self.original, Options(mode="ready"))
+            self.parent.tools.checkpoint()
+            self.parent.choices[self.index] = replace(direct,slot=self.entry.slot,back=self.entry.back)
         except Exception as exc:
             self.status.configure(text=str(exc))
             return
@@ -320,6 +323,7 @@ class Editions:
 
     def choose(self, j):
         if j is None:
+            self.parent.tools.checkpoint()
             self.parent.choices.pop(self.index, None)
         else:
             c = self.cards[j]
@@ -338,9 +342,9 @@ class Editions:
                     return
                 self.close()
                 return
+            self.parent.tools.checkpoint()
             if (
-                self.entry.direct
-                and self.entry.card
+                self.entry.card
                 and c.get("id")
                 and c["id"] == self.entry.card.get("id")
                 and side == self.entry.side
@@ -348,7 +352,8 @@ class Editions:
                 self.parent.choices[self.index] = self.entry
             else:
                 self.parent.choices[self.index] = Entry(
-                    self.original, c, side, None, "Auswahl in der A4-Vorschau"
+                    self.original, c, side, None, "Auswahl in der A4-Vorschau",
+                    slot=self.entry.slot,back=self.entry.back
                 )
         self.apply()
 
@@ -399,6 +404,9 @@ class BatchWindow:
         win.grab_set()
         header = tk.Frame(win, bg=INK, padx=19, pady=10)
         header.pack(fill="x")
+        from proxycraft.catalog import ROOT
+        self.emblem = ImageTk.PhotoImage(Image.open(ROOT/"assets/ProxyCraft.png").resize((38,38),Image.Resampling.LANCZOS))
+        tk.Label(header,image=self.emblem,bg=INK).pack(side="left",padx=(0,8))
         text(header, "ProxyCraft", 17, True, "white").pack(side="left")
         text(header, "   /   Druckbögen", 12, False, "#9fbdc6").pack(side="left")
         button(header, "Einzelkarten-Editor  ↗", self.single).pack(side="right")
@@ -427,9 +435,22 @@ class BatchWindow:
         left = tk.Frame(win, bg="white", width=310)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        right = tk.Frame(win, bg=PAPER, width=278)
-        right.pack(side="right", fill="y")
-        right.pack_propagate(False)
+        sidebar=tk.Frame(win,bg=PAPER,width=280)
+        sidebar.pack(side="right",fill="y")
+        sidebar.pack_propagate(False)
+        scrollpanel=tk.Canvas(sidebar,bg=PAPER,highlightthickness=0,width=255)
+        rail=ttk.Scrollbar(sidebar,orient="vertical",command=scrollpanel.yview)
+        scrollpanel.configure(yscrollcommand=rail.set)
+        rail.pack(side="right",fill="y")
+        scrollpanel.pack(side="left",fill="both",expand=True)
+        right=tk.Frame(scrollpanel,bg=PAPER)
+        frame_id=scrollpanel.create_window(0,0,window=right,anchor="nw")
+        right.bind("<Configure>",lambda _:scrollpanel.configure(scrollregion=scrollpanel.bbox("all")))
+        scrollpanel.bind("<Configure>",lambda e:scrollpanel.itemconfigure(frame_id,width=e.width))
+        def scroll_options(e):
+            if str(e.widget).startswith(str(scrollpanel)) and right.winfo_height()>scrollpanel.winfo_height():
+                scrollpanel.yview_scroll(-1 if e.delta>0 else 1,"units")
+        win.bind("<MouseWheel>",scroll_options,add="+")
         center = tk.Frame(win, bg="#203343", padx=16, pady=10)
         center.pack(expand=True, fill="both")
 
@@ -448,7 +469,7 @@ class BatchWindow:
             control(
                 tk.Checkbutton(
                     parent,
-                    text=title,
+                    text=tr(title),
                     variable=v,
                     bg=parent["bg"],
                     anchor="w",
@@ -537,8 +558,13 @@ class BatchWindow:
         self.table.bind("<Control-d>", lambda _: self.duplicate())
         win.bind("<Control-o>", lambda _: self.deck())
         win.bind("<Control-n>", lambda _: self.add_card())
-        win.bind("<Control-s>", lambda _: self.save_list())
         self.table.bind("<<TreeviewSelect>>", self.select)
+        section(right, t("Export preset","Exportprofil"))
+        self.preset_field = control(ttk.Combobox(row(right),state="readonly",values=(
+            t("Preview  ·  450 ppi","Vorschau  ·  450 ppi"),
+            t("Print  ·  1200 ppi","Druck  ·  1200 ppi"),
+            "Maximum  ·  2400 ppi",t("Custom","Eigene Einstellungen"))))
+        self.preset_field.current(2 if app.dpi.get()==2400 else 3)
         section(right, "Drucklayout")
         text(row(right), "DIN A4    /    63 × 88 mm    /    100 %", 9).pack(side="left")
         r = row(right)
@@ -565,7 +591,7 @@ class BatchWindow:
 
         self.gap = slider(row(right), 0, 4, 0.1, lambda _: self.draw())
         self.duplex = toggle(
-            row(right, 0), "MDFC separat & beidseitig", True, lambda: self.refresh(keep=True)
+            row(right, 0), t("Pair two-sided cards","Wendekarten beidseitig"), True, lambda: self.refresh(keep=True)
         )
         text(
             row(right),
@@ -580,10 +606,10 @@ class BatchWindow:
             ttk.Combobox(
                 row(right),
                 state="readonly",
-                values=list(MODES.values()),
+                values=list(map(tr,MODES.values())),
             )
         )
-        self.mode.set(MODES["force" if render_all else "auto"])
+        self.mode.current(3 if render_all else 0)
         self.mode.bind("<<ComboboxSelected>>", lambda _: self.refresh(keep=True))
         r = row(right)
         text(r, "Auflösung", 10, True).pack(side="left")
@@ -592,12 +618,13 @@ class BatchWindow:
         self.dpi = slider(row(right), 300, 2400, 50, lambda x: self.res.configure(text=f"{x} ppi"))
         self.dpi.set(app.dpi.get())
         self.up = control(
-            ttk.Combobox(row(right), state="readonly", values=list(UPSCALE_MODES.values()))
+            ttk.Combobox(row(right), state="readonly", values=list(map(tr,UPSCALE_MODES.values())))
         )
         self.up.current(app.up.current())
         self.vinyl = toggle(row(right, 0), "Vinyl · Blau und Cyan sanfter", True)
         self.layered = toggle(row(right, 0), "PhotoCraft-Projekte speichern", True)
         self.standard_frames = toggle(row(right, 0), "Standardrahmen als Ersatz", False)
+        self.reuse = toggle(row(right, 0),t("Reuse completed renders","Fertige Renderings nutzen"),True)
         section(right, "Ausgabe")
         control(button(row(right), "Zielordner ändern …", lambda: self.pick(False)))
         self.output = text(row(right), self.target.name, 9, fg=TEAL, width=1)
@@ -616,7 +643,9 @@ class BatchWindow:
             center, width=100, height=100, bg=center["bg"], highlightthickness=0, cursor="hand2"
         )
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Button-1>", self.clicked)
+        self.tools = Workspace(self,header,right)
+        self.preset_field.bind("<<ComboboxSelected>>",self.tools.choose_preset)
+        self.targets = {}
         self.canvas.bind("<Configure>", lambda _: self.draw())
         self.canvas.bind(
             "<MouseWheel>", lambda e: self.show(self.page + (-1 if e.delta > 0 else 1))
@@ -624,7 +653,7 @@ class BatchWindow:
         # A previous single-card export in the output folder must never get
         # appended to a new deck or a new one-card job on launch.
         if startup and source is None and not selection:
-            self.set_list([], {})
+            self.set_list([], {},record=False)
         else:
             self.refresh()
         if selection:
@@ -650,7 +679,7 @@ class BatchWindow:
 
     @property
     def force(self):
-        return self.mode.get() == MODES["force"]
+        return self.mode.current()==3
 
     def unresolved(self):
         return [
@@ -684,7 +713,7 @@ class BatchWindow:
 
     def options(self):
         a = self.app
-        return Options(
+        return self.tools.options(Options(
             tuple(MODES)[self.mode.current()],
             self.recursive.get(),
             self.gap.get(),
@@ -702,7 +731,7 @@ class BatchWindow:
             sharpen=self.app.sharpen.get(),
             profile=self.profile,
             standard_frames=self.standard_frames.get(),
-        )
+        ))
 
     def pick(self, source):
         p = filedialog.askdirectory(
@@ -714,6 +743,7 @@ class BatchWindow:
             else:
                 self.target = Path(p)
                 self.output.configure(text=self.target.name)
+                self.tools.preference()
 
     def deck(self, initial=""):
         if not self.busy:
@@ -752,7 +782,8 @@ class BatchWindow:
     def add_matches(self, matches, append=True):
         if self.busy:
             return
-        entries = snapshot(matches)
+        from proxycraft.library import apply_saved
+        entries = apply_saved(snapshot(matches),self.tools.root)
         paths = list(self.paths) if append else []
         choices = self.choices.copy() if append else {}
         first = len(paths)
@@ -761,7 +792,9 @@ class BatchWindow:
             paths.append(entry.path)
         self.set_list(paths, choices, first)
 
-    def set_list(self, paths, choices, focus=0):
+    def set_list(self, paths, choices, focus=0, *, record=True):
+        if record:
+            self.tools.checkpoint()
         self.manual = True
         self.paths, self.choices = paths, choices
         self.refresh(keep=True)
@@ -776,7 +809,8 @@ class BatchWindow:
         if self.busy or not selected:
             return
         order = [i for i in range(len(self.paths)) for _ in range(2 if i in selected else 1)]
-        choices = {n: self.choices[i] for n, i in enumerate(order) if i in self.choices}
+        choices = {n: (replace(self.choices[i],slot=None) if n and order[n-1]==i else self.choices[i])
+                   for n, i in enumerate(order) if i in self.choices}
         self.set_list([self.paths[i] for i in order], choices, min(selected) + 1)
 
     def remove(self):
@@ -808,6 +842,7 @@ class BatchWindow:
             parent=self.win,
         ):
             return
+        self.tools.checkpoint()
         self.source = source
         self.refresh()
 
@@ -841,6 +876,7 @@ class BatchWindow:
                 entries, failed = task.result()
                 if self.cancel.is_set():
                     raise Stopped()
+                self.tools.checkpoint()
                 self.choices.update(entries)
                 self.refresh(keep=True)
                 for i, entry in entries.items():
@@ -934,6 +970,8 @@ class BatchWindow:
         if self.busy:
             self.stop()
             return
+        if not self.tools.close():
+            return
         self.token += 1
         self.generation += 1
         self.win.destroy()
@@ -988,26 +1026,28 @@ class BatchWindow:
         self.show(next((j for j, (name, _) in enumerate(self.pages) if name == target), 0))
 
     def regroup(self):
-        normal, paired = [], []
-        for i in range(len(self.paths)):
-            entry = self.choices.get(i) or self.entries.get(i)
-            (paired if self.duplex.get() and modal(entry) else normal).append(i)
-        self.pages = [("Bogen", normal[j : j + 9]) for j in range(0, len(normal), 9)]
-        for j in range(0, len(paired), 9):
-            for label in ("Vorderseite", "Rückseite"):
-                self.pages.append((label, paired[j : j + 9]))
+        rows = [self.choices.get(i) or self.entries.get(i) for i in range(len(self.paths))]
+        layout = placements(rows,self.options())
+        self.pages, self.sheet_info, self.positions = [], [], []
+        for (pair, number), cells in by_page(layout):
+            labels = ("Vorderseite","Rückseite") if pair else ("Bogen",)
+            for name in labels:
+                self.pages.append((name,list(cells.values())))
+                self.sheet_info.append((number,name=="Rückseite"))
+                self.positions.append({i:pos for pos,i in cells.items()})
         if not self.pages:
-            self.pages = [("Bogen", [])]
-        self.page = min(self.page, len(self.pages) - 1)
+            self.pages=[("Bogen",[])]
+            self.positions=[{}]
+            self.sheet_info=[(0,False)]
+        self.page=min(self.page,len(self.pages)-1)
         if not self.busy and not self.job:
-            n = (len(normal) + 8) // 9
-            self.status.configure(
-                text=("1 Karte" if len(self.paths) == 1 else f"{len(self.paths)} Karten")
-                + f"    ·    {n} Bogen    ·    {len(paired)} MDFC"
-                if self.paths
-                else "Deckliste, einzelne Karte oder Ordner hinzufügen."
-            )
-        return len(paired)
+            n=sum(s!="Rückseite" for s,_ in self.pages)
+            count=len(self.paths)
+            self.status.configure(text=(
+                (t("1 card","1 Karte") if count==1 else t(f"{count} cards",f"{count} Karten"))
+                + "    ·    "+t(f"{n} sheets",f"{n} Bögen")+"    ·    "+t(f"{len(self.pages)} pages",f"{len(self.pages)} Seiten")
+                if count else tr("Deckliste, einzelne Karte oder Ordner hinzufügen.")))
+        return sum(group for group,_ in layout)
 
     def inspect_folder(self):
         # Resolve all slots in the background so distant MDFCs join the same sheet.
@@ -1100,6 +1140,12 @@ class BatchWindow:
             ox + 4, oy + 4, cw - ox + 4, ch - oy + 4, fill="#122433", outline=""
         )
         canvas.create_rectangle(ox, oy, cw - ox, ch - oy, fill="white", outline="")
+        cells = self.positions[self.page]
+        used = set(cells.values())
+        self.targets = {}
+        for j in range(9):
+            x,y=slot(j,gap)
+            self.targets[j]=(ox + x*k,oy+y*k,ox+(x+63)*k,oy+(y+88)*k)
         if not indices:
             for j in range(9):
                 x, y = slot(j, gap)
@@ -1131,14 +1177,14 @@ class BatchWindow:
             )
             return
         if not back:
-            for x0, y0, x1, y1 in outer_ticks(len(indices), gap):
+            for x0, y0, x1, y1 in outer_ticks(used, gap):
                 canvas.create_line(
                     ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k, fill="#78888e"
                 )
         # Preview the same dark backing under the gutter strokes as in print.
         if gap and not back:
             bleed = min(1, gap / 2)
-            for pos in range(len(indices)):
+            for pos in used:
                 x, y = slot(pos, gap)
                 canvas.create_rectangle(
                     ox + (x - bleed) * k,
@@ -1148,7 +1194,8 @@ class BatchWindow:
                     fill="black",
                     outline="",
                 )
-        for pos, i in enumerate(indices):
+        for i in indices:
+            pos = cells[i]
             a, b = slot(reverse_slot(pos) if back else pos, gap)
             x, y = round(ox + a * k), round(oy + b * k)
             w, h = max(1, round(ox + (a + 63) * k) - x), max(1, round(oy + (b + 88) * k) - y)
@@ -1189,14 +1236,14 @@ class BatchWindow:
                 )
 
         if not back:
-            for x0, y0, x1, y1 in inner_ticks(len(indices), gap):
+            for x0, y0, x1, y1 in inner_ticks(used, gap):
                 canvas.create_line(
                     ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k, fill="white", width=1
                 )
         if name == "Bogen" and len(indices) < 9 and not self.busy and not self.job:
             # Only a control in the preview. Keep its outline clear of the trim
             # marks on the previous row and never put it on a duplex back.
-            a, b = slot(len(indices), gap)
+            a, b = slot(min(set(range(9))-used), gap)
             x, y = ox + a * k, oy + b * k
             self.next_slot = x, y, x + 63 * k, y + 88 * k
             canvas.create_rectangle(x + 5 * k, y + 5 * k, x + 58 * k, y + 83 * k,
@@ -1249,7 +1296,12 @@ class BatchWindow:
                         raise exc
                 if not entry.card and entry.reason.startswith("Ausgabe wählen"):
                     return entry, None, ValueError(entry.reason)
-                view = paired_face(entry, int(back)) if opt.duplex and modal(entry) else entry
+                if back and custom_back(entry,opt):
+                    view=Entry(custom_back(entry,opt))
+                elif opt.duplex and modal(entry):
+                    view=paired_face(entry,int(back))
+                else:
+                    view=entry
                 try:
                     return entry, small(view), None
                 except Exception as exc:
@@ -1300,16 +1352,24 @@ class BatchWindow:
             self.status.configure(text="Stopp nach dem laufenden Schritt …")
             self.stop_button.configure(state="disabled")
 
-    def start(self):
+    def start(self, indices=None):
         if self.busy or not self.paths:
+            return
+        partial = indices is not None
+        ids = list(indices) if partial else list(range(len(self.paths)))
+        if not ids or any(i<0 or i>=len(self.paths) for i in ids):
             return
         if self.profile and (not self.force or self.vinyl.get()):
             messagebox.showwarning("ICC-Profil","Für das Druckerprofil bitte „Immer alle neu rendern“ wählen und Vinyl ausschalten. Alternativ das ICC-Profil unter Bildqualität entfernen.",parent=self.win)
             return
-        if self.unresolved():
-            self.review()
+        missing=[i for i in self.unresolved() if i in ids]
+        if missing:
+            self.go_to(missing[0])
+            self.edit(missing[0])
             return
         for i, entry in self.entries.items():
+            if i not in ids:
+                continue
             if (
                 self.duplex.get()
                 and entry.reason == "MDFC · Ausgabe prüfen"
@@ -1322,16 +1382,19 @@ class BatchWindow:
                 self.status.configure(text="MDFC nicht eindeutig · bitte Edition wählen")
                 self.edit(i)
                 return
+        self.tools.begin(ids,not partial)
         self.token += 1
         self.filter.set("")
         self.lock(True)
         self.job = None
         self.generation += 1
         self.cancel = Event()
-        self.bar.configure(value=0)
+        self.bar.configure(value=0, maximum=len(ids))
         events = queue.Queue()
-        files = [self.choices.get(i) or self.entries.get(i) or p for i, p in enumerate(self.paths)]
-        for i in range(len(files)):
+        files = [self.choices.get(i) or self.entries.get(i) or self.paths[i] for i in ids]
+        if partial:
+            files = [replace(e,slot=None) if isinstance(e,Entry) else e for e in files]
+        for i in ids:
             if self.errors.get(i, "").startswith("Rahmen prüfen · "):
                 self.errors.pop(i)
             self.table.set(str(i), "state", "Wartet")
@@ -1346,9 +1409,10 @@ class BatchWindow:
             while not events.empty():
                 i, msg = events.get()
                 if i >= 0:
-                    self.table.set(str(i), "state", msg)
-                    self.table.see(str(i))
-                    self.table.item(str(i), tags=("review" if msg.startswith("Prüfen ·") else "",))
+                    row = str(ids[i])
+                    self.table.set(row,"state",tr(msg))
+                    self.table.see(row)
+                    self.table.item(row,tags=("review" if msg.startswith("Prüfen ·") else "",))
                     self.bar.configure(
                         value=i
                         + int(
@@ -1357,7 +1421,7 @@ class BatchWindow:
                             )
                         )
                     )
-                    msg = f"{i + 1} / {len(files)}   ·   " + msg
+                    msg = f"{i + 1} / {len(files)}   ·   " + tr(msg)
                 if not self.cancel.is_set():
                     self.status.configure(text=msg[:53])
             if not done:
@@ -1365,6 +1429,7 @@ class BatchWindow:
                 return
             try:
                 self.job = job = task.result()
+                self.tools.finished(job,ids)
                 prefix = (
                     "Gestoppt"
                     if job.stopped
@@ -1382,22 +1447,24 @@ class BatchWindow:
                 )
             except EditionsRequired as exc:
                 self.lock(False)
-                self.entries.update(enumerate(exc.entries))
-                for i, e in enumerate(exc.entries):
+                self.entries.update(zip(ids,exc.entries))
+                for i, e in zip(ids,exc.entries):
                     self.describe(i, e)
                 self.status.configure(text=str(exc))
                 self.review()
                 return
             except FrameReview as exc:
                 self.lock(False)
-                self.entries.update(enumerate(exc.entries))
-                for i, entry in enumerate(exc.entries):
+                self.entries.update(zip(ids,exc.entries))
+                for i, entry in zip(ids,exc.entries):
                     self.describe(i, entry)
-                for i, hint in exc.issues.items():
+                for pos, hint in exc.issues.items():
+                    i = ids[pos]
                     self.errors[i] = "Rahmen prüfen · " + hint
                     self.table.set(str(i), "state", "Rahmen prüfen")
                     self.table.item(str(i), tags=("review",))
-                i = next(iter(exc.issues))
+                first_issue = next(iter(exc.issues))
+                i = ids[first_issue]
                 self.table.selection_set(str(i))
                 self.table.see(str(i))
                 self.go_to(i)
@@ -1416,10 +1483,10 @@ class BatchWindow:
                         parent=self.win,
                     ):
                         self.standard_frames.set(True)
-                        self.start()
+                        self.start(indices)
                 else:
                     messagebox.showwarning(
-                        "Rahmen prüfen", exc.issues[i] + "\n\nBitte die markierten Ausgaben "
+                        "Rahmen prüfen", exc.issues[first_issue] + "\n\nBitte die markierten Ausgaben "
                         "oder die Vorlagen prüfen. Es wurde noch nichts gerendert.",
                         parent=self.win,
                     )

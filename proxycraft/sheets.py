@@ -109,7 +109,7 @@ def square_corners(rgb, first, w, h):
     return rgb
 
 
-def encode_image(path, spool, vinyl, check,color_transform=None):
+def encode_image(path, spool, vinyl, check, color_transform=None, calibration=None, jpeg=0):
     with Image.open(path) as src:
         im = ImageOps.exif_transpose(src) if src.getexif().get(274, 1) != 1 else src
         w, h = im.size
@@ -126,6 +126,7 @@ def encode_image(path, spool, vinyl, check,color_transform=None):
             )
         # Disk spooling bounds memory to one decoded card plus a small strip.
         compressor = zlib.compressobj(2)
+        compact = Image.new("RGB", (w, h)) if jpeg else None
         with spool.open("wb") as stream:
             for top in range(0, h, 128):
                 check()
@@ -137,14 +138,22 @@ def encode_image(path, spool, vinyl, check,color_transform=None):
                 data = pixel_block(band, vinyl)
                 if width < 64:
                     data = square_corners(data, top, w, h)
+                if calibration:
+                    data = calibration.colors(data)
                 if color_transform is not None:
                     data=np.asarray(ImageCms.applyTransform(Image.fromarray(data),color_transform))
+                if compact is not None:
+                    compact.paste(Image.fromarray(data), (0, top))
+                    continue
                 # TIFF horizontal differencing, 8-bit RGB. Lossless at native resolution.
                 delta = np.empty(data.shape, np.uint8)
                 delta[:, 0] = data[:, 0]
                 np.subtract(data[:, 1:], data[:, :-1], out=delta[:, 1:])
                 stream.write(compressor.compress(delta))
-            stream.write(compressor.flush())
+            if compact is None:
+                stream.write(compressor.flush())
+            else:
+                compact.save(stream, format="JPEG", quality=jpeg, subsampling=0)
     return w, h, width, height, ppi
 
 
@@ -172,6 +181,10 @@ class DiskImage(StreamObject):
             }
         )
 
+        if self.path.suffix == ".jpg":
+            del self[Name("/DecodeParms")]
+            self[Name("/Filter")] = Name("/DCTDecode")
+
     def write_to_stream(self, stream, encryption_key=None):
         self[Name("/Length")] = Number(self.path.stat().st_size)
         DictionaryObject.write_to_stream(self, stream)
@@ -181,9 +194,13 @@ class DiskImage(StreamObject):
         stream.write(b"\nendstream")
 
 
+def occupied(count):
+    return range(count) if isinstance(count, int) else count
+
+
 def cuts(count, gap):
     xs, ys = set(), set()
-    for i in range(count):
+    for i in occupied(count):
         x, y = slot(i, gap)
         xs.update((x, round(x + 63, 2)))
         ys.update((y, round(y + 88, 2)))
@@ -193,6 +210,8 @@ def cuts(count, gap):
 def outer_ticks(count, gap):
     """Keep the trim marks next to the occupied rows and columns, even for one card."""
     xs, ys = cuts(count, gap)
+    if not xs:
+        return
     for x in xs:
         for y in (ys[0] - 2.9, ys[-1] + 1.6):
             yield x, y, x, y + 1.3
@@ -214,13 +233,14 @@ def inner_ticks(count, gap):
     # Shared cuts use one pair of ticks. With a gutter each edge gets its own.
     outside = min(1.0, gap / 2)
     inside = 1.15 - outside
-    for i in range(count):
+    cells = set(occupied(count))
+    for i in sorted(cells):
         x, y = slot(i, gap)
-        if i % 3 < 2 and i + 1 < count:
+        if i % 3 < 2 and i + 1 in cells:
             for edge in sorted({round(x + 63, 2), slot(i + 1, gap)[0]}):
                 yield edge, y - outside, edge, y + inside
                 yield edge, y + 88 - inside, edge, y + 88 + outside
-        if i + 3 < count:
+        if i + 3 in cells:
             for edge in sorted({round(y + 88, 2), slot(i + 3, gap)[1]}):
                 yield x - outside, edge, x + inside, edge
                 yield x + 63 - inside, edge, x + 63 + outside, edge
@@ -228,19 +248,22 @@ def inner_ticks(count, gap):
 
 def white_marks(count, gap):
     """Opaque vector strokes on top of all images, type and imported PDFs."""
-    if count < 2:
+    if len(occupied(count)) < 2:
         return b""
     width = 0.06 if 0 < gap <= 0.1 else 0.10
     lines = [f"q {MM:.10f} 0 0 {-MM:.10f} 0 {A4[1]:.9f} cm 1 G {width:.2f} w 0 J"]
     for x0, y0, x1, y1 in inner_ticks(count, gap):
         lines.append(f"{x0:.2f} {y0:.2f} m {x1:.2f} {y1:.2f} l")
+    if len(lines) == 1:
+        return b""
     return ("\n".join(lines) + "\nS Q\n").encode("ascii")
 
 
 class SheetWriter:
     """One spool per job. A bad input never occupies a slot."""
 
-    def __init__(self, directory, vinyl=True, check=lambda: None, gap=0,color_transform=None):
+    def __init__(self, directory, vinyl=True, check=lambda: None, gap=0, color_transform=None,
+                 calibration=None, preset="custom"):
         if not 0 <= gap <= 4:
             raise ValueError("Zwischenraum muss zwischen 0 und 4 mm liegen.")
         self.gap = round(gap, 1)
@@ -250,6 +273,8 @@ class SheetWriter:
         self.check = check
         self.items = []
         self.overlays = {}
+        self.calibration = calibration
+        self.jpeg = {"preview": 88, "print": 96}.get(preset, 0)
 
     def append(self, path, overlay=None):
         path = Path(path)
@@ -257,8 +282,9 @@ class SheetWriter:
             card_pdf(path)
             self.items.append((path, None))
             return None
-        spool = self.directory / f"{len(self.items):06}.flate"
-        dims = encode_image(path, spool, self.vinyl, self.check,self.color_transform)
+        spool = self.directory / (f"{len(self.items):06}" + (".jpg" if self.jpeg else ".flate"))
+        dims = encode_image(path, spool, self.vinyl, self.check, self.color_transform,
+                            self.calibration, self.jpeg)
         if overlay is not None:
             self.overlays[spool] = overlay
         self.items.append((spool, dims))
@@ -270,13 +296,14 @@ class SheetWriter:
         page[Name("/Resources")] = DictionaryObject({Name("/XObject"): objects})
         commands = [f"q {MM:.10f} 0 0 {-MM:.10f} 0 {A4[1]:.9f} cm 0 g"]
         bleed = self.gap / 2 if back else min(1, self.gap / 2)
-        positions = [slot(reverse_slot(i) if back else i, self.gap) for i in range(len(items))]
-        for x, y in positions:
+        used = {i: item for i, item in enumerate(items) if item is not None}
+        positions = {i: slot(reverse_slot(i) if back else i, self.gap) for i in used}
+        for x, y in positions.values():
             commands.append(
                 f"{x - bleed:.2f} {y - bleed:.2f} {63 + 2 * bleed:.2f} {88 + 2 * bleed:.2f} re f"
             )
         vectors = []
-        for i, (path, dims) in enumerate(items):
+        for i, (path, dims) in used.items():
             x, y = positions[i]
             if dims is None:
                 commands.append(f"q 1 g {x} {y} 63 88 re f Q")
@@ -290,14 +317,14 @@ class SheetWriter:
                 f"{width:.8f} 0 0 {-height:.8f} {x + (63 - width) / 2:.8f} {y + 44 + height / 2:.8f} cm {name} Do Q"
             )
         if not back:
-            commands.extend(marks(len(items), self.gap))
+            commands.extend(marks(used.keys(), self.gap))
         commands.append("Q")
         content = DecodedStreamObject()
         content.set_data(("\n".join(commands) + "\n").encode("ascii"))
         page[Name("/Contents")] = writer._add_object(content)
         # Keep the large image disk-backed. Only the small text PDF enters
         # pypdf's page merger, using the same placement as the background.
-        for i, (path, dims) in enumerate(items):
+        for i, (path, dims) in used.items():
             if path not in self.overlays:
                 continue
             w, h, width, height, _ = dims
@@ -323,14 +350,18 @@ class SheetWriter:
                 .translate(x * MM, (297 - y - 88) * MM)
             )
             page.merge_transformed_page(card, transform, expand=False)
-        if not back and len(items) > 1:
+        if not back and len(used) > 1:
             ticks = DecodedStreamObject()
-            ticks.set_data(white_marks(len(items), self.gap))
+            ticks.set_data(white_marks(used.keys(), self.gap))
             base = page.raw_get("/Contents")
             streams = base.get_object()
             layers = ArrayObject(streams if isinstance(streams, ArrayObject) else [base])
             layers.append(writer._add_object(ticks))
             page[Name("/Contents")] = layers
+        if self.calibration:
+            sx, sy, dx, dy = self.calibration.matrix(back)
+            if (sx, sy, dx, dy) != (1, 1, 0, 0):
+                page.add_transformation(Transformation().scale(sx, sy).translate(dx*MM, dy*MM))
 
     def save(self, path, items=None, *, reverse=None, first=0):
         items = self.items if items is None else items
@@ -338,6 +369,7 @@ class SheetWriter:
             len(self.items) != len(reverse.items)
             or self.items[first : first + len(items)] != items
             or self.gap != reverse.gap
+            or [item is None for item in self.items] != [item is None for item in reverse.items]
         ):
             raise ValueError("MDFC-Seiten passen nicht zusammen.")
         if not items:

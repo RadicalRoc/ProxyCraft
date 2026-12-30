@@ -99,9 +99,14 @@ def artwork(card, art, dest, mode, dpi, progress, *, online=True, extracted=None
             progress(source_line(ImageOps.exif_transpose(own).size,"Eigene Datei"))
     with Image.open(art) as im:
         oriented = im.getexif().get(274, 1) != 1
-        if oriented or im.format not in ("JPEG", "PNG", "WEBP"):
+        if oriented or card.get("_crop") or im.format not in ("JPEG", "PNG", "WEBP"):
             art = dest / "input.png"
             im = ImageOps.exif_transpose(im).convert("RGB")
+            if card.get("_crop"):
+                from proxycraft.style import checked_crop
+                crop = checked_crop(card["_crop"])
+                im = im.crop(tuple(round(size * x) for size, x in zip(im.size * 2, crop)))
+                progress(source_line(im.size,"Ausschnitt"))
             im.save(art)
         w, h = im.size
     if mode == "off" or (mode == "auto" and not auto_needed((w,h),dpi)):
