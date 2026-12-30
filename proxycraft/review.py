@@ -1,25 +1,28 @@
 """Read-only, cancellable source and layout inspection before an A4 job."""
 
 import os
+import tkinter as tk
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
 from PIL import Image, ImageOps
-from proxycraft.catalog import face, locate
+
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
 from proxycraft.batch import modal, paired_face
-from proxycraft.fullart import footer
+from proxycraft.catalog import face, locate
 from proxycraft.engine import special_layout
+from proxycraft.fullart import footer
+from proxycraft.i18n import t, tr
 from proxycraft.quality import (
     LIBRARY,
-    select,
     auto_needed,
     native_ppi,
     printer_transform,
+    select,
 )
 from proxycraft.sources import PROVIDERS
-from proxycraft.i18n import t, tr
 
 
 def inspect_face(entry, opt):
@@ -98,9 +101,9 @@ def inspect_face(entry, opt):
 
 
 def quality_window(parent):
-    from proxycraft.batch_ui import button, text, INK, TEAL
+    from proxycraft.batch_ui import TEAL, button, text
 
-    win = tk.Toplevel(parent.win, bg="white")
+    win = tk.Toplevel(parent.win, bg=skin.PANEL)
     win.title(t("ProxyCraft   /   Image quality", "ProxyCraft   /   Bildqualität"))
     win.geometry(
         f"{min(1140, win.winfo_screenwidth() - 60)}x{min(720, win.winfo_screenheight() - 90)}"
@@ -109,13 +112,13 @@ def quality_window(parent):
     win.transient(parent.win)
     win.grab_set()
 
-    def row(bg="white"):
+    def row(bg=skin.PANEL):
         area = tk.Frame(win, bg=bg, padx=16, pady=7)
         area.pack(fill="x")
         return area
 
-    head = row(INK)
-    text(head, t("Image quality", "Bildqualität"), 16, True, "white").pack(side="left")
+    head = row(skin.NAVY)
+    text(head, t("Image quality", "Bildqualität"), 16, True, skin.INK).pack(side="left")
 
     def close():
         win.destroy()
@@ -142,12 +145,10 @@ def quality_window(parent):
             parent.app.sharpen,
         ),
     ]:
-        tk.Checkbutton(
+        skin.switch(
             controls,
             text=title,
             variable=var,
-            bg="white",
-            fg=INK,
             command=lambda: restart(),
         ).pack(side="left", padx=4)
     text(
@@ -159,7 +160,7 @@ def quality_window(parent):
         9,
         fg=TEAL,
     ).pack(anchor="w")
-    setting = row("#eef4f3")
+    setting = row(skin.PAPER)
     profile = text(setting, "", 9, True, TEAL)
 
     def update():
@@ -225,7 +226,7 @@ def quality_window(parent):
         ),
         9,
     ).pack(anchor="w")
-    area = tk.Frame(win, bg="white", padx=16, pady=8)
+    area = tk.Frame(win, bg=skin.PANEL, padx=16, pady=8)
     area.pack(fill="both", expand=True)
     titles = [
         "Nr.",
@@ -252,10 +253,10 @@ def quality_window(parent):
         )
     for level, color in [
         ("Hoch", TEAL),
-        ("Teil", "#275b85"),
-        ("Mittel", "#805906"),
-        ("Klein", "#99491f"),
-        ("Prüfen", "#ad2c28"),
+        ("Teil", "#8ed6ff"),
+        ("Mittel", skin.GOLD),
+        ("Klein", skin.DANGER),
+        ("Prüfen", "#ff907f"),
     ]:
         table.tag_configure(level, foreground=color)
     indexes = {}

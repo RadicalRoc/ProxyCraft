@@ -72,6 +72,9 @@ class PrintWorkspaceTests(unittest.TestCase):
 
     def close_studio(self):
         self.ui.tools.close()
+        # A dialog can change a ttk style immediately before it is dismissed.
+        # Drain its pending ThemeChanged event before retiring this interpreter.
+        self.root.update_idletasks()
         for timer in self.root.tk.splitlist(self.root.tk.call("after", "info")):
             self.root.tk.call("after", "cancel", timer)
 
@@ -138,7 +141,7 @@ class PrintWorkspaceTests(unittest.TestCase):
         ui.table.selection_set("0")
         ui.duplicate()
         self.assertEqual(len(ui.paths), 2)
-        with patch("tkinter.messagebox.askyesno", return_value=True):
+        with patch("proxycraft.notices.askyesno", return_value=True):
             ui.clear()
         self.assertFalse(ui.paths)
         self.assertTrue(self.source.exists())
@@ -156,8 +159,9 @@ class PrintWorkspaceTests(unittest.TestCase):
             launch.assert_called_once_with(Path("MDFC-002.pdf"))
 
     def test_sample_project_is_offline_and_uses_a_reserved_position_on_reprint(self):
-        from proxycraft.layout import move
         from pypdf import PdfReader
+
+        from proxycraft.layout import move
 
         ui, ws = self.ui, self.ui.tools
         ui.target = self.folder
@@ -217,7 +221,7 @@ class PrintWorkspaceTests(unittest.TestCase):
 
         with (
             patch("proxycraft.batch_ui.run", side_effect=verify),
-            patch("tkinter.messagebox.askyesno", side_effect=[False, True]),
+            patch("proxycraft.notices.askyesno", side_effect=[False, True]),
         ):
             ui.start()
             self.wait_for(lambda: not ui.busy)
@@ -231,6 +235,180 @@ class PrintWorkspaceTests(unittest.TestCase):
             self.assertEqual(ui.job.count, 1)
             self.assertFalse(ui.errors)
         self.assertEqual(options, [(True, False), (True, False), (True, True)])
+
+    def test_sidebar_visibility_zoom_and_placement_share_one_coordinate_system(self):
+        ui = self.ui
+        desk = ui.desk
+        self.assertTrue(desk.plus.instate(["disabled"]))
+        self.assertTrue(desk.stage.empty_buttons[0].winfo_ismapped())
+        original = ui.canvas.winfo_width()
+        desk.show_right.invoke()
+        desk.show_left.invoke()
+        self.root.update()
+        self.assertGreater(ui.canvas.winfo_width(), original)
+        desk.show_right.invoke()
+        desk.show_left.invoke()
+        desk.groups["layout"].toggle()
+        self.root.update()
+        self.assertFalse(desk.groups["layout"].inner.winfo_ismapped())
+        desk.groups["layout"].toggle()
+        ui.tools.sample()
+        self.wait_for(lambda: len(ui.images) == 3)
+        self.assertFalse(desk.stage.empty_buttons[0].winfo_ismapped())
+        base = ui.options()
+        bounds = ui.rectangles[0]
+        desk.plus.invoke()
+        self.assertEqual(desk.stage.level, 125)
+        self.assertGreater(ui.rectangles[0][2], bounds[2])
+        desk.stage.pan_start(SimpleNamespace(x=75, y=85))
+        desk.stage.pan(SimpleNamespace(x=105, y=107))
+        desk.stage.pan_end(None)
+        x, y, w, h = ui.rectangles[0]
+        a, b, c, d = ui.targets[8]
+        ui.tools.press(SimpleNamespace(x=x + w / 2, y=y + h / 2))
+        ui.tools.drop(SimpleNamespace(x=(a + c) / 2, y=(b + d) / 2))
+        self.assertEqual(ui.choices[0].slot, 8)
+        desk.fit.invoke()
+        self.assertEqual(desk.stage.level, 100)
+        self.assertEqual(desk.stage.offset, (0, 0))
+        self.assertEqual(ui.options(), base)
+        self.assertFalse(self.errors)
+
+    def test_browsing_selects_visible_face_and_preserves_a_multi_selection(self):
+        from proxycraft.batch import Entry
+
+        ui = self.ui
+        rows = []
+        for i in range(11):
+            card = printing("TST", str(i), "en")
+            if i == 10:
+                card.update(layout="transform", name="Front // Other side")
+            rows.append(Entry(self.folder / f"{i}.json", card))
+        ui.tools.replace_rows(rows)
+        self.wait_for(lambda: len(ui.images) == 9)
+        ui.next.invoke()
+        self.root.update()
+        self.assertEqual(ui.tools.selected(), [9])
+        ui.jump.invoke()
+        ui.next.invoke()
+        self.root.update()
+        self.assertEqual(ui.tools.selected(), [10])
+        self.assertEqual(ui.tools._card_tool(lambda _, i, s: (i, s)), (10, 1))
+        self.assertIn("Other side", ui.detail.cget("text"))
+        ui.table.selection_set("1", "3")
+        self.root.update()
+        ui.show(1)
+        self.root.update()
+        self.assertEqual(ui.tools.selected(), [1, 3])
+        self.assertFalse(self.errors)
+
+    def test_queue_keeps_complete_printing_data_when_truncated(self):
+        ui = self.ui
+        ui.tools.sample()
+        self.wait_for(lambda: len(ui.images) == 3)
+        name = "A long title that extends beyond the table, with a suffix"
+        state = "DF PMEI  2026-26  ·  EN"
+        ui.table.set("0", "name", name)
+        ui.table.set("0", "state", state)
+        ui.win.geometry("1000x660")
+        self.root.update()
+        self.assertEqual(ui.table.dimensions[0], ui.table.column("caption", "width"))
+        self.assertTrue(ui.table.set("0", "caption").endswith("…"))
+        self.assertEqual(ui.table.set("0", "name"), name)
+        self.assertEqual(ui.table.set("0", "state"), state)
+        for needle in ("suffix", "2026-26"):
+            ui.filter.set(needle)
+            self.root.update()
+            self.assertEqual(ui.table.get_children(), ("0",))
+        ui.filter.set("")
+        self.root.update()
+        self.assertEqual(len(ui.table.get_children()), 3)
+        self.assertFalse(self.errors)
+
+    def test_app_type_and_keyboard_menus(self):
+        from tkinter import font, ttk
+
+        from proxycraft import theme
+
+        ui = self.ui
+        self.assertLessEqual(
+            set(self.root._studio_type), {theme.READING, theme.DISPLAY}
+        )
+        expected = {
+            font.Font(self.root, font=spec).actual("family")
+            for spec in (theme.heading(), theme.body())
+        }
+        for name in font.names(self.root):
+            self.assertIn(font.nametofont(name, self.root).actual("family"), expected)
+        style = ttk.Style(self.root)
+        for key in (
+            "Treeview",
+            "Queue.Treeview",
+            "TButton",
+            "Primary.TButton",
+            "TEntry",
+            "TCheckbutton",
+        ):
+            face = font.Font(self.root, font=style.lookup(key, "font"))
+            self.assertIn(face.actual("family"), expected)
+        bar = ui.tools.bar
+        bar.keyboard()
+        self.root.update()
+        self.assertIsNotNone(bar.popup)
+        nested = next(i for i, (_, item) in enumerate(bar.rows) if item.nested)
+        bar.select(nested)
+        event = lambda key: SimpleNamespace(keysym=key, char="")
+        bar.key(event("Right"))
+        self.root.update()
+        self.assertIs(bar.menu, ui.tools.recents)
+        bar.key(event("Left"))
+        self.assertIs(bar.menu, bar.items[0].nested)
+        bar.key(event("Down"))
+        self.assertEqual(bar.active, 1)
+        bar.key(event("Escape"))
+        self.assertIsNone(bar.popup)
+        self.assertFalse(self.errors)
+
+    def test_position_dialog_supports_slot_zero_and_cancel(self):
+        from proxycraft import notices
+
+        ui = self.ui
+        ui.tools.sample()
+        self.wait_for(lambda: len(ui.images) == 3)
+        ui.table.selection_set("2")
+        with patch.object(notices, "choose_position", return_value=None):
+            ui.tools.place()
+        self.assertIsNone(ui.choices[2].slot)
+        with patch.object(notices, "choose_position", return_value=0):
+            ui.tools.place()
+        self.assertEqual(ui.choices[2].slot, 0)
+        self.assertEqual(ui.choices[0].slot, 2)
+        ui.tools.undo()
+        self.assertIsNone(ui.choices[2].slot)
+        self.assertFalse(self.errors)
+
+    def test_artwork_dismissal_cancels_pending_search_and_releases_tk_on_desktop(self):
+        from concurrent.futures import Future
+
+        from proxycraft.art_ui import Artwork
+        from proxycraft.batch import Entry
+
+        ui = self.ui
+        row = Entry(self.folder / "sample.json", printing("ABC", "13", "en"))
+        ui.tools.replace_rows([row])
+        self.wait_for(lambda: len(ui.images) == 1)
+        pending = Future()
+        with patch.object(ui.app.pool, "submit", return_value=pending):
+            browser = Artwork(ui.tools, 0, 0)
+            browser.win.dismiss()
+        self.assertTrue(pending.cancelled())
+        self.assertFalse(browser.win.pending_timers)
+        self.assertIsNone(browser.lock)
+        self.assertIsNone(browser.remember)
+        self.assertIsNone(browser.photo)
+        self.assertIsNone(browser.task)
+        self.assertEqual(ui.win.grab_current(), ui.win)
+        self.assertFalse(self.errors)
 
 
 if __name__ == "__main__":

@@ -1,17 +1,30 @@
 """Shared actions and layout for native desktop dialogs."""
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
 from proxycraft.i18n import t, tr
+from proxycraft.theme import DANGER, INK, MINT, PAPER, TEAL, TEXT
 
-INK = "#12273b"
-TEAL = "#006c68"
-PAPER = "#f3f6f7"
-SOFT = "#e3efee"
-TEXT = "#476178"
-DANGER = "#aa4b13"
-MINT = "#89efe0"
+__all__ = [
+    "INK",
+    "TEAL",
+    "PAPER",
+    "TEXT",
+    "DANGER",
+    "MINT",
+    "Dialog",
+    "dialog",
+    "label",
+    "action",
+    "section",
+    "table",
+    "error",
+    "drop_zone",
+    "changes_window",
+]
 
 
 class Dialog(tk.Toplevel):
@@ -74,33 +87,22 @@ def label(parent, title, size=10, *, color=INK, bold=False, **kw):
         fg=color,
         justify="left",
         anchor="w",
-        font=("Segoe UI", size, "bold" if bold else "normal"),
+        font=skin.typography(size, bold),
         **kw,
     )
 
 
 def action(parent, title, command, *, primary=False, compact=False, dark=False, **kw):
-    bg = (MINT if primary else "#223f53") if dark else (TEAL if primary else SOFT)
-    fg = (INK if primary else "white") if dark else ("white" if primary else INK)
-    return tk.Button(
-        parent,
-        text=title,
-        command=command,
-        font=("Segoe UI", 9 if compact else 10, "bold"),
-        fg=fg,
-        bg=bg,
-        bd=0,
-        relief="flat",
-        padx=8 if compact else 12,
-        pady=5,
-        cursor="hand2",
-        activeforeground=INK,
-        activebackground="#a6e6dc",
-        **kw,
-    )
+    if compact:
+        role = "TinyPrimary" if primary else "Tiny"
+    elif primary:
+        role = "Primary"
+    else:
+        role = "Tool" if dark else ""
+    return skin.command(parent, title, command, role=role, **kw)
 
 
-def section(parent, *, bg="white", pad=12, side="top", bottom=False):
+def section(parent, *, bg=skin.PANEL, pad=12, side="top", bottom=False):
     container = tk.Frame(parent, bg=bg, padx=pad, pady=pad)
     container.pack(side="bottom" if bottom else side, fill="x")
     return container
@@ -154,14 +156,14 @@ def changes_window(workspace, before, after, delta, *, accept=None, original=Non
     """A read-only audit until the user applies a refresh or explicitly prints changes."""
     ui = workspace.ui
     win = dialog(ui.win, t("Deck changes", "Deckänderungen"), (912, 648))
-    top = section(win, bg=INK, pad=16)
+    top = section(win, bg=skin.NAVY, pad=16)
     label(
         top,
         t("Review deck update", "Deckänderungen prüfen")
         if accept
         else t("Print queue", "Nachdruck"),
         16,
-        color="white",
+        color=skin.INK,
         bold=True,
     ).pack(anchor="w")
     summary = "     ·     ".join(
@@ -233,7 +235,7 @@ def changes_window(workspace, before, after, delta, *, accept=None, original=Non
     )
     label(info, detail, 9, color=TEXT, wraplength=560).pack(side="left")
     all_rows = tk.BooleanVar(value=False)
-    area = tk.Frame(win, bg="white")
+    area = tk.Frame(win, bg=skin.PANEL)
     area.pack(fill="both", expand=True, padx=12, pady=(0, 12))
     grid = table(
         area,
@@ -284,11 +286,10 @@ def changes_window(workspace, before, after, delta, *, accept=None, original=Non
             for i in delta.same:
                 add(t("Unchanged", "Unverändert"), before[delta.links[i]], after[i], "")
 
-    tk.Checkbutton(
+    skin.switch(
         info,
         text=t("Show all", "Alle anzeigen"),
         variable=all_rows,
-        bg=PAPER,
         command=fill,
     ).pack(side="right")
     fill()

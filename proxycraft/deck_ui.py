@@ -5,8 +5,10 @@ import tkinter as tk
 from threading import Event
 from tkinter import filedialog, ttk
 
+from proxycraft import theme as skin
 from proxycraft.catalog import face, standard_frame, template_spec
 from proxycraft.decks import read_deck, read_file, resolve_deck
+from proxycraft.dialogs import Dialog
 from proxycraft.i18n import t, tr
 from proxycraft.project import canonical_link
 
@@ -21,7 +23,7 @@ class DeckImport:
         self.rows = []
         self.checked = set()
         self.special = set()
-        self.win = w = tk.Toplevel(parent.win, bg=PAPER, padx=18, pady=14)
+        self.win = w = Dialog(parent.win, bg=PAPER, padx=18, pady=14)
         w.title(t("ProxyCraft   /   Decklist", "ProxyCraft   /   Deckliste"))
         w.transient(parent.win)
         w.minsize(630, 485)
@@ -52,11 +54,9 @@ class DeckImport:
                 if len(parent.paths) == 1
                 else t(f"{len(parent.paths)} cards", f"{len(parent.paths)} Karten")
             )
-            tk.Checkbutton(
+            skin.switch(
                 footer,
                 variable=self.append,
-                bg=PAPER,
-                fg=INK,
                 text=t(f"Append to {previous}", f"An {previous} anhängen"),
             ).pack(side="left", padx=8)
         self.status = text(w, "", 10, True, TEAL, wraplength=585, justify="left")
@@ -83,11 +83,8 @@ class DeckImport:
             fg=TEAL,
         ).pack(anchor="w", pady=(0, 7))
         self.remember = tk.BooleanVar(value=bool(updating and initial))
-        tk.Checkbutton(
+        skin.switch(
             form,
-            bg=PAPER,
-            fg=INK,
-            anchor="w",
             variable=self.remember,
             text=t(
                 "Remember public link in this project for updates",
@@ -108,14 +105,14 @@ class DeckImport:
             (t("Include sideboard", "Sideboard einbeziehen"), self.side),
             (t("Include tokens", "Tokens einbeziehen"), self.tokens),
         ):
-            tk.Checkbutton(
-                choices, variable=variable, text=label, bg=PAPER, fg=INK, anchor="w"
-            ).pack(side="left", padx=(0, 14))
+            skin.switch(choices, variable=variable, text=label).pack(
+                side="left", padx=(0, 14)
+            )
         self.input = tk.Text(
             form,
             height=8,
             width=35,
-            font=("Consolas", 11),
+            font=skin.body(18),
             undo=True,
             fg=INK,
             wrap="word",
@@ -144,12 +141,9 @@ class DeckImport:
             fg=TEAL,
         ).pack(side="left", padx=5)
         self.standard = tk.BooleanVar(value=parent.standard_frames.get())
-        self.frame_option = tk.Checkbutton(
+        self.frame_option = skin.switch(
             preview,
             variable=self.standard,
-            bg=PAPER,
-            fg=INK,
-            anchor="w",
             text=t(
                 "Use a standard frame with the selected artwork if the special frame is unsupported",
                 "Wenn der Sonderrahmen nicht passt, Motiv im Standardrahmen neu setzen",
@@ -171,9 +165,9 @@ class DeckImport:
         ):
             self.table.heading(key, text=title, anchor="w")
             self.table.column(key, width=size, minwidth=40, stretch=key == "name")
-        self.table.tag_configure("missing", foreground="#ac4523")
+        self.table.tag_configure("missing", foreground=skin.DANGER)
         self.table.tag_configure("chosen", foreground=TEAL)
-        self.table.tag_configure("off", foreground="#7a8996")
+        self.table.tag_configure("off", foreground=skin.DIM)
         self.table.bind("<ButtonRelease-1>", self.click)
         self.table.bind("<space>", lambda _: self.toggle(self.table.selection()))
         self.table.bind("<<TreeviewSelect>>", self.detail)
@@ -381,7 +375,7 @@ class DeckImport:
                 count += row.spec.quantity
                 if not row.card:
                     missing += row.spec.quantity
-            self.table.set(str(i), "use", "✓" if use else "–")
+            self.table.set(str(i), "use", t("Yes", "Ja") if use else "–")
             self.table.item(
                 str(i),
                 tags=("off" if not use else "chosen" if row.card else "missing",),

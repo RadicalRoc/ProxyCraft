@@ -2,18 +2,20 @@
 
 import json
 import os
-from pathlib import Path
+import re
 import shutil
 import threading
 import time
+from pathlib import Path
 from tempfile import TemporaryDirectory
-import re
 
-from proxycraft import __version__
 from proxycraft.catalog import HOME, RENDER_FONTS, SETTINGS, face, font_path, locate
 from proxycraft.ledger import digest, file_id
 from proxycraft.quality import LIBRARY, identity
 
+# Bump this identity only for changes that affect the rendered layers. A new
+# desktop interface should not invalidate the 1.0 print and proof cache.
+RENDER_VERSION = "1.0.0"
 CACHE = HOME / "renders"
 MAX_BYTES = 6 * 1024**3
 _LOCK = threading.RLock()
@@ -88,7 +90,7 @@ def render_key(card, side, art, options):
     raw = {k: v for k, v in card.items() if k not in _FLICKER}
     return digest(
         [
-            __version__,
+            RENDER_VERSION,
             raw,
             side,
             file_id(art),

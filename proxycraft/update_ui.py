@@ -1,21 +1,22 @@
 """Opt-in update checks. Installation always requires an explicit user action."""
 
 import os
-from pathlib import Path
 import queue
 import sys
 import time
 import tkinter as tk
-from tkinter import messagebox, ttk
 import webbrowser
+from pathlib import Path
+from tkinter import ttk
 
 from proxycraft import __version__, updates
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
 from proxycraft.dialogs import (
-    INK,
-    TEXT,
-    TEAL,
-    MINT,
     DANGER,
+    MINT,
+    TEAL,
+    TEXT,
     action,
     dialog,
     error,
@@ -54,7 +55,7 @@ def automatic(ws):
             # Never interrupt an export, project edit or other active dialog.
             info = task.result()
             ws.info.configure(
-                text=t("Update ", "Update ") + info.version + " ↗", cursor="hand2"
+                text=t("Update ", "Update ") + info.version + " ›", cursor="hand2"
             )
             ws.info.bind("<Button-1>", lambda e: ws.safe(lambda: check(ws, info)))
 
@@ -63,8 +64,8 @@ def automatic(ws):
 
 def check(ws, info=None):
     win = dialog(ws.win, t("Updates", "Updates"), (650, 428), (575, 394))
-    top = section(win, bg=INK, pad=16)
-    label(top, "ProxyCraft", 16, bold=True, color="white").pack(side="left")
+    top = section(win, bg=skin.NAVY, pad=16)
+    label(top, "ProxyCraft", 16, bold=True, color=skin.INK).pack(side="left")
     label(top, "v" + __version__, 11, bold=True, color=MINT).pack(side="right")
     controls = section(win, bottom=True)
     dismiss = action(controls, t("Close", "Schließen"), lambda: win.dismiss())
@@ -93,12 +94,10 @@ def check(ws, info=None):
             auto.set(not auto.get())
             error(win, exc)
 
-    tk.Checkbutton(
+    skin.switch(
         win,
         variable=auto,
         command=toggle,
-        bg=win["bg"],
-        font=("Segoe UI", 10),
         text=t(
             "Automatically check GitHub once a day on startup",
             "Beim Start einmal täglich automatisch auf GitHub prüfen",

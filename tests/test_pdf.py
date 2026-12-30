@@ -58,7 +58,13 @@ class HybridTests(unittest.TestCase):
         if command == "type.caret":
             return dict(
                 segment=[
-                    [20 + typeface(self.style).stringWidth("Sol Ring"[: params["index"]], 24), 50]
+                    [
+                        20
+                        + typeface(self.style).stringWidth(
+                            "Sol Ring"[: params["index"]], 24
+                        ),
+                        50,
+                    ]
                 ]
             )
         if command == "layer.setProps":
@@ -80,7 +86,9 @@ class HybridTests(unittest.TestCase):
             ("Matrix", 700, False, "Matrix-Bold"),
         ]:
             with self.subTest(expected=expected):
-                style = dict(self.style, font_family=family, weight=weight, italic=italic)
+                style = dict(
+                    self.style, font_family=family, weight=weight, italic=italic
+                )
                 self.assertEqual(typeface(style).face.name.decode(), expected)
 
     def test_classic_credits_keep_template_faces_and_fit(self):
@@ -110,13 +118,21 @@ class HybridTests(unittest.TestCase):
                 sizes[layer] = kw["size"]
 
         classic_credits(
-            cmd, group, dict(artist="Eric Deschamps", set="rvr", collector_number="319", power="0")
+            cmd,
+            group,
+            dict(artist="Eric Deschamps", set="rvr", collector_number="319", power="0"),
         )
-        self.assertEqual(visible, dict(legal=True, Artist=True, Set=False, Collector=True))
-        self.assertEqual(values, dict(Artist="Illus. Eric Deschamps", Collector="319 • RVR"))
+        self.assertEqual(
+            visible, dict(legal=True, Artist=True, Set=False, Collector=True)
+        )
+        self.assertEqual(
+            values, dict(Artist="Illus. Eric Deschamps", Collector="319 • RVR")
+        )
         self.assertLess(sizes["Artist"], 6)
         classic_credits(cmd, group, dict(set="rvr", lang="de"))
-        self.assertEqual(visible, dict(legal=True, Artist=False, Set=True, Collector=False))
+        self.assertEqual(
+            visible, dict(legal=True, Artist=False, Set=True, Collector=False)
+        )
         self.assertEqual(values["Set"], "RVR • DE")
 
     def test_italic_runs_keep_symbols_upright(self):
@@ -163,7 +179,9 @@ class HybridTests(unittest.TestCase):
             return result
 
         for mask in [None, polygon]:
-            _, data = capture(two_layers, self.root, None, lambda _: None, name_mask=mask)
+            _, data = capture(
+                two_layers, self.root, None, lambda _: None, name_mask=mask
+            )
             page = PdfReader(io.BytesIO(data)).pages[0]
             self.assertEqual(page.extract_text().count("Sol Ring"), 2)
             commands = page.get_contents().operations
@@ -176,7 +194,8 @@ class HybridTests(unittest.TestCase):
                 self.assertEqual(ops[start:end].count(b"TJ"), 1)
                 self.assertEqual(ops[end:].count(b"TJ"), 1)
                 self.assertEqual(
-                    [tuple(args) for args, op in commands if op in (b"m", b"l")], polygon
+                    [tuple(args) for args, op in commands if op in (b"m", b"l")],
+                    polygon,
                 )
 
     def test_selectable_and_embedded(self):
@@ -189,9 +208,11 @@ class HybridTests(unittest.TestCase):
         self.assertAlmostEqual(float(page.trimbox.width) / MM, 63, places=4)
         self.assertAlmostEqual(float(page.trimbox.height) / MM, 88, places=4)
         fonts = page["/Resources"]["/Font"].values()
+        self.assertNotIn("/Helvetica", [obj.get_object()["/BaseFont"] for obj in fonts])
         self.assertTrue(
             any(
-                "/ToUnicode" in f.get_object() and "/FontFile2" in f.get_object()["/FontDescriptor"]
+                "/ToUnicode" in f.get_object()
+                and "/FontFile2" in f.get_object()["/FontDescriptor"]
                 for f in fonts
             )
         )
@@ -206,7 +227,9 @@ class HybridTests(unittest.TestCase):
         out = self.root / "A4.pdf"
         writer.save(out)
         reader = PdfReader(out)
-        self.assertEqual([p.extract_text().count("Sol Ring") for p in reader.pages], [9, 1])
+        self.assertEqual(
+            [p.extract_text().count("Sol Ring") for p in reader.pages], [9, 1]
+        )
         self.assertIn(b"0.075 w", reader.pages[0].get_contents().get_data())
         self.assertIn(b"1 G 0.10 w", reader.pages[0].get_contents().get_data())
         self.assertNotIn(b"1 G 0.10 w", reader.pages[1].get_contents().get_data())
@@ -218,7 +241,10 @@ class HybridTests(unittest.TestCase):
                 result["layers"].extend(
                     [
                         dict(kind=kind, id=i, name=name, visible=True, opacity=1)
-                        for i, kind, name in [(3, "Type", "Mana Cost"), (4, "Pixel", "FRC-U")]
+                        for i, kind, name in [
+                            (3, "Type", "Mana Cost"),
+                            (4, "Pixel", "FRC-U"),
+                        ]
                     ]
                 )
             return result
@@ -238,7 +264,9 @@ class HybridTests(unittest.TestCase):
             if kw.get("command") == "type.info":
                 result["text"] = "o1  Ring"
                 result["runs"] = [
-                    dict(start=0, end=2, style=dict(self.style, font_family="Proxyglyph")),
+                    dict(
+                        start=0, end=2, style=dict(self.style, font_family="Proxyglyph")
+                    ),
                     dict(start=2, end=8, style=self.style),
                 ]
             return result

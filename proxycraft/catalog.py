@@ -6,9 +6,9 @@ import os
 import re
 import sys
 import time
-from threading import Lock
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
@@ -88,6 +88,10 @@ _last = 0
 _fetch_lock = Lock()
 
 
+def cache_file(url, kind):
+    return HOME / "cache" / (hashlib.sha256(url.encode()).hexdigest() + "." + kind)
+
+
 def fetch(url, kind="json", age=86400):
     global _last
     parts = urlsplit(url)
@@ -98,7 +102,7 @@ def fetch(url, kind="json", age=86400):
         "raw.githubusercontent.com",
     ):
         raise ValueError("Unbekannte Quelle für Kartendaten.")
-    cache = HOME / "cache" / (hashlib.sha256(url.encode()).hexdigest() + "." + kind)
+    cache = cache_file(url, kind)
     if cache.exists() and time.time() - cache.stat().st_mtime < age:
         return cache.read_bytes()
     with _fetch_lock:

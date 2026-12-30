@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
+from proxycraft import render_cache
 from proxycraft.assets import reference
 from proxycraft.batch import paired_face
 from proxycraft.catalog import face, np
@@ -18,7 +19,6 @@ from proxycraft.engine import render
 from proxycraft.i18n import t
 from proxycraft.layout import two_faces
 from proxycraft.style import apply_style
-from proxycraft import render_cache
 from proxycraft.wrap import ink_rows
 
 SIZE = (744, 1040)
@@ -62,7 +62,7 @@ class Report:
             )
             + "     "
             + stat(self.original)
-            + "     →     "
+            + "     ›     "
             + stat(self.proof)
         )
 

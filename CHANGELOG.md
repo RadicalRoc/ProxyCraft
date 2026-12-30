@@ -1,5 +1,15 @@
 # ProxyCraft release notes
 
+## 1.1.0
+
+- Arrange the print queue, A4 preview and settings side by side. Start from a recent project, a decklist, a single card or a drop onto the empty sheet.
+- Use the icon's midnight blue, turquoise, ivory and gold across the desktop. Headings use Beleren Proxy. Body text uses local Plantin MT Pro when available and Beleren Proxy otherwise. Test prints use the same type.
+- Find a printing in the queue, compare its front or back and use cached thumbnails. Single selections follow the sheet. Multi-selections survive page changes.
+- Hide either sidebar, zoom from 75% to 300%, pan, and move cards using the 3 × 3 slot picker. These view controls leave print size and cut marks intact.
+- Use keyboard menus, localized confirmations and the new printing search examples. Keep rendering and print controls within reach on smaller displays.
+- Preview the fictional Cloud Navigator card offline in the single-card editor. Omit unused default font references in PDFs with editable type.
+- Reuse compatible 1.0 print layers after the update. Release background work when artwork dialogs close. Verify desktop type, navigation, sheet geometry and print samples in offline tests.
+
 ## 1.0.0
 
 This release brings the project, proofing and printing milestones into a single Windows application. The public repository is now **RadicalRoc/ProxyCraft**. Existing local settings, compatible project inputs and job reports can still be used.

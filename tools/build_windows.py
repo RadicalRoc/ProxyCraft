@@ -2,15 +2,15 @@
 
 import argparse
 import hashlib
-from importlib.metadata import distribution
 import json
-from pathlib import Path
 import platform
 import shutil
 import subprocess
 import sys
 import tempfile
-from zipfile import ZipFile, ZIP_DEFLATED
+from importlib.metadata import distribution
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -117,8 +117,12 @@ def build(dest):
             "--add-data",
             str(drag) + ":tkinterdnd2/tkdnd/win-x64",
         ]
-        for file in ("ProxyCraft.ico", "ProxyCraft.png", "demo.json", "demo.jpg"):
+        for file in ("ProxyCraft.ico", "ProxyCraft.png"):
             args.extend(["--add-data", str(ROOT / "assets" / file) + ":assets"])
+        # The private interface face does not replace the renderer's font folder.
+        args.extend(
+            ["--add-data", str(ROOT / "fonts" / "BelerenProxy-Bold.ttf") + ":assets/ui"]
+        )
         # PyInstaller receives explicit assets only, never the project or user settings directory.
         subprocess.run([*args, str(ROOT / "main.py")], check=True, cwd=ROOT)
         app = tmp / "output/ProxyCraft"
@@ -132,15 +136,25 @@ def build(dest):
             "docs/de.md",
             "docs/development.md",
             "docs/icon.md",
+            "docs/interface-font.md",
+            "docs/cloud-navigator.md",
+            "docs/start.png",
+            "docs/single-card.png",
             "docs/workspace.png",
             "legacy/README.md",
             "assets/ProxyCraft.png",
             "assets/ProxyCraft.ico",
+            "assets/demo.json",
+            "assets/cloud-navigator.png",
+            "assets/cloud-preview.png",
         ):
             path = ROOT / filename
             (app / filename).parent.mkdir(exist_ok=True)
             shutil.copyfile(path, app / filename)
         notices(app / "licenses")
+        shutil.copyfile(
+            ROOT / "docs" / "interface-font.md", app / "licenses" / "interface-font.md"
+        )
         test = tmp / "diagnostics.json"
         subprocess.run(
             [

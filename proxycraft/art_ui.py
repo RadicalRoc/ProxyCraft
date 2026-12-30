@@ -1,21 +1,22 @@
 """Artwork picker and opt-in searches for improvements at native resolution."""
 
+import tkinter as tk
 from collections import Counter
 from threading import Event
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
-from PIL import Image, ImageTk, ImageOps
+from PIL import Image, ImageOps, ImageTk
 
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
 from proxycraft.batch import paired_face
 from proxycraft.catalog import face
 from proxycraft.dialogs import (
-    INK,
-    PAPER,
-    TEXT,
-    TEAL,
-    MINT,
     DANGER,
+    MINT,
+    PAPER,
+    TEAL,
+    TEXT,
     action,
     dialog,
     drop_zone,
@@ -27,8 +28,8 @@ from proxycraft.dialogs import (
 from proxycraft.i18n import t, tr
 from proxycraft.layout import two_faces
 from proxycraft.library import (
-    Choice,
     STANDARD,
+    Choice,
     choices,
     choose,
     low_quality,
@@ -81,10 +82,11 @@ class Artwork:
             close()
 
         w.dismiss = dismiss
-        head = section(w, bg=INK, pad=14)
+        w.bind("<Destroy>", self.release, add="+")
+        head = section(w, bg=skin.NAVY, pad=14)
         self.flip = action(head, "", self.change_side, dark=True)
         self.flip.pack(side="right")
-        self.name = label(head, "", 14, color="white", bold=True)
+        self.name = label(head, "", 14, color=skin.INK, bold=True)
         self.name.pack(side="left")
         foot = section(w, bottom=True)
         action(foot, t("Cancel", "Abbrechen"), w.dismiss).pack(side="left")
@@ -110,7 +112,7 @@ class Artwork:
         self.search.pack(side="left", padx=(8, 12))
         self.info = label(top, "", 9, color=TEXT, wraplength=552)
         self.info.pack(side="left")
-        panel = tk.Frame(w, bg="white", padx=10, pady=10)
+        panel = tk.Frame(w, bg=skin.PANEL, padx=10, pady=10)
         panel.pack(side="left", fill="y", padx=(10, 0), pady=(0, 10))
         label(panel, t("Sources", "Quellen"), 11, bold=True).pack(
             anchor="w", pady=(0, 8)
@@ -119,14 +121,16 @@ class Artwork:
         style.configure(
             "Art.Treeview",
             rowheight=74,
-            background="white",
-            font=("Segoe UI", 9),
+            background=skin.PANEL,
+            font=skin.body(15),
+            fieldbackground=skin.PANEL,
+            foreground=skin.BODY,
             borderwidth=0,
         )
         style.map(
             "Art.Treeview",
-            background=[("selected", TEAL)],
-            foreground=[("selected", "white")],
+            background=[("selected", skin.SELECT)],
+            foreground=[("selected", skin.MINT)],
         )
         self.grid = ttk.Treeview(
             panel, show="tree", style="Art.Treeview", selectmode="browse", height=3
@@ -137,7 +141,7 @@ class Artwork:
         scroll.pack(side="right", fill="y")
         self.grid.configure(yscrollcommand=scroll.set)
         self.grid.pack(fill="both", expand=True)
-        pane = tk.Frame(w, bg="white")
+        pane = tk.Frame(w, bg=skin.PANEL)
         pane.pack(side="left", fill="both", expand=True, padx=10, pady=(0, 10))
         self.lock = tk.BooleanVar(value=True)
         self.remember = tk.BooleanVar(value=False)
@@ -159,13 +163,10 @@ class Artwork:
                 self.remember,
             ),
         ]:
-            tk.Checkbutton(
+            skin.switch(
                 options,
                 text=txt,
                 variable=var,
-                bg="white",
-                fg=INK,
-                font=("Segoe UI", 10),
             ).pack(anchor="w")
         self.detail = label(options, "", 9, bold=True, color=TEAL)
         self.detail.pack(anchor="w", pady=(5, 0))
@@ -178,7 +179,9 @@ class Artwork:
             tools, from_=1, to=8, orient="horizontal", command=self.zoom
         )
         self.scale.pack(fill="x", expand=True, side="left", padx=6)
-        self.canvas = c = tk.Canvas(pane, bg=INK, cursor="fleur", highlightthickness=0)
+        self.canvas = c = tk.Canvas(
+            pane, bg=skin.NAVY, cursor="fleur", highlightthickness=0
+        )
         c.pack(fill="both", expand=True)
         self.dnd = drop_zone(c, self.drop)
         drop_zone(self.grid, self.drop)
@@ -193,6 +196,17 @@ class Artwork:
         )
         c.bind("<Double-1>", lambda _: self.reset())
         self.load()
+
+    def release(self, event):
+        if event.widget is self.win:
+            # A pending worker may outlive the window. Release Tcl handles here.
+            self.cancel.set()
+            if self.task:
+                self.task.cancel()
+                self.task = None
+            self.icons.clear()
+            self.photo = None
+            self.lock = self.remember = None
 
     def change_side(self):
         if two_faces(self.row):
@@ -404,7 +418,7 @@ class Artwork:
             (x, y0, x0, y1),
             (x1, y0, x + w, y1),
         ]:
-            c.create_rectangle(*rect, outline="", stipple="gray50", fill=INK)
+            c.create_rectangle(*rect, outline="", stipple="gray50", fill=skin.NAVY)
         c.create_rectangle(x0, y0, x1, y1, outline=MINT, width=2)
         size = (round(im.width * (r - l)), round(im.height * (b - top)))
         self.detail.configure(
@@ -477,12 +491,13 @@ class Improvement:
             old_close()
 
         w.dismiss = close
-        h = section(w, bg=INK, pad=14)
+        w.bind("<Destroy>", self.release, add="+")
+        h = section(w, bg=skin.NAVY, pad=14)
         label(
             h,
             t("Review artwork quality", "Bildqualität prüfen"),
             14,
-            color="white",
+            color=skin.INK,
             bold=True,
         ).pack(side="left")
         self.count = label(h, "", 10, color=MINT, bold=True)
@@ -526,14 +541,14 @@ class Improvement:
         preview = section(w, bottom=True, pad=10)
         self.labels = []
         for _ in range(2):
-            box = tk.Frame(preview, bg="white")
+            box = tk.Frame(preview, bg=skin.PANEL)
             box.pack(side="left", expand=True)
             pic = label(box, "")
             pic.pack()
             desc = label(box, "", 9, color=TEAL, bold=True)
             desc.pack()
             self.labels.append((pic, desc))
-        panel = tk.Frame(w, bg="white")
+        panel = tk.Frame(w, bg=skin.PANEL)
         panel.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         self.grid = table(
             panel,
@@ -545,6 +560,14 @@ class Improvement:
             ],
         )
         self.grid.bind("<<TreeviewSelect>>", self.select)
+
+    def release(self, event):
+        if event.widget is self.win:
+            self.cancel.set()
+            if self.job:
+                self.job.cancel()
+                self.job = None
+            self.photos.clear()
 
     def start(self):
         self.cancel = Event()

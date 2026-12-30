@@ -10,11 +10,15 @@ import subprocess
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
 from PIL import Image, ImageTk
 
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
+from proxycraft.assets import UPSCALE_MODES
 from proxycraft.catalog import (
+    APP_DIR,
     DEFAULT_OUTPUT,
     VERSION,
     face,
@@ -24,8 +28,7 @@ from proxycraft.catalog import (
     resolve,
 )
 from proxycraft.catalog import printing as lookup
-from proxycraft.assets import UPSCALE_MODES
-from proxycraft.engine import ROOT, render, validate, dimensions
+from proxycraft.engine import dimensions, render, validate
 from proxycraft.fullart import candidate
 from proxycraft.i18n import preferred, set_language, t, tr
 
@@ -67,64 +70,50 @@ class Studio:
         self.widgets = []
         root.title(
             t(
-                f"ProxyCraft  /  Single card  {VERSION}",
-                f"ProxyCraft  /  Einzelkarte  {VERSION}",
+                f"ProxyCraft  ·  Single card  {VERSION}",
+                f"ProxyCraft  ·  Einzelkarte  {VERSION}",
             )
         )
         root.minsize(890, 660)
-        root.geometry("1000x706")
-        root.configure(bg="#101c29")
-        root.option_add("*Font", "{Segoe UI} 10")
+        root.geometry(f"1100x{min(795, root.winfo_screenheight() - 90)}")
+        root.configure(bg=skin.PAPER)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(
-            "TCombobox", padding=5, fieldbackground="white", foreground="#172634"
-        )
-        style.map(
-            "TCombobox",
-            fieldbackground=[("readonly", "white")],
-            foreground=[("readonly", "#172634")],
-        )
-        style.configure(
-            "TProgressbar", background="#168276", troughcolor="#dce4e4", borderwidth=0
-        )
-        left = tk.Frame(root, bg="#f4f6f5", padx=24, pady=16)
-        left.pack(side="left", expand=True, fill="both")
-        right = tk.Frame(root, bg="#101c29", padx=18, pady=20, width=334)
+        skin.apply(root)
+        head = tk.Frame(root, bg=skin.NAVY, padx=17, pady=10)
+        head.pack(fill="x")
+        skin.brand(head)
+        tk.Frame(root, bg=skin.LINE, height=1).pack(fill="x")
+        right = tk.Frame(root, bg=skin.NAVY, padx=14, pady=15, width=315)
         right.pack(side="right", fill="y")
         right.pack_propagate(False)
+        tk.Frame(root, bg=skin.LINE, width=1).pack(side="right", fill="y")
+        left = tk.Frame(root, bg=skin.PAPER, padx=15, pady=10)
+        left.pack(side="left", expand=True, fill="both")
+        self._sections = []
 
         def row():
             f = tk.Frame(left, bg=left["bg"])
             f.pack(fill="x", pady=4)
             return f
 
-        def caption(parent, text, size=10, color="#263948", bold=False, **kw):
+        def caption(parent, text, size=10, color=skin.INK, bold=False, **kw):
             return tk.Label(
                 parent,
                 bg=parent["bg"],
                 text=text,
                 fg=color,
                 anchor="w",
-                font=("Segoe UI", size, "bold" if bold else "normal"),
+                font=skin.typography(size, bold),
                 **kw,
             )
 
-        def button(parent, title, func, accent=False):
-            b = tk.Button(
+        def button(parent, title, func, accent=False, *, role=None, symbol=None):
+            b = skin.command(
                 parent,
-                text=title,
-                command=func,
-                relief="flat",
-                bd=0,
-                padx=12,
-                pady=6,
-                font=("Segoe UI", 10, "bold"),
-                cursor="hand2",
-                bg="#126f66" if accent else "#dfe8e9",
-                fg="white" if accent else "#21374b",
-                activebackground="#b7d9d4",
+                title,
+                func,
+                role=role or ("Primary" if accent else ""),
+                symbol=symbol,
             )
             self.widgets.append((b, "normal"))
             return b
@@ -137,74 +126,77 @@ class Studio:
             return w
 
         def field(parent, width):
-            w = tk.Entry(
-                parent,
-                width=width,
-                relief="solid",
-                bd=1,
-                highlightthickness=0,
-                font=("Segoe UI", 11),
-                fg="#101c29",
-            )
+            w = ttk.Entry(parent, width=width)
             self.widgets.append((w, "normal"))
             w.bind("<Return>", lambda _: self.find())
             return w
 
-        head = row()
-        caption(head, "ProxyCraft", 19, bold=True).pack(side="left")
         caption(
             head,
-            t(f"   /   Single card   {VERSION}", f"   /   Einzelkarte   {VERSION}"),
+            t(f"Single card   ·   {VERSION}", f"Einzelkarte   ·   {VERSION}"),
             12,
-            "#57717a",
-        ).pack(side="left", pady=(6, 0))
-        button(head, t("Open JSON", "JSON öffnen"), self.open_json).pack(side="right")
-        button(head, t("Print sheets", "Druckbögen"), self.batch, True).pack(
-            side="right", padx=5
-        )
-        caption(
-            row(),
-            t("01     Card or illustration", "01     Karte oder Artwork"),
-            11,
-            "#126f66",
-            True,
+            skin.TEXT,
         ).pack(side="left")
+        button(
+            head, t("Print sheets", "Druckbögen"), self.batch, True, symbol="sheet"
+        ).pack(side="right")
+        button(
+            head,
+            t("Open JSON", "JSON öffnen"),
+            self.open_json,
+            symbol="file",
+            role="Tool",
+        ).pack(side="right", padx=9)
+
+        def section(title, symbol):
+            bar = row()
+            self._sections.append(bar)
+            tk.Label(
+                bar, bg=bar["bg"], image=skin.icon(bar, symbol, skin.TEAL, 20)
+            ).pack(side="left")
+            caption(bar, title, 12, skin.INK, True).pack(side="left", padx=(6, 10))
+            tk.Frame(bar, height=1, bg=skin.EDGE).pack(
+                side="left", fill="x", expand=True
+            )
+            return bar
+
+        section(t("Card or illustration", "Karte oder Artwork"), "art")
         r = row()
         self.name = field(r, 18)
-        self.name.pack(side="left", fill="x", expand=True, ipady=5)
+        self.name.pack(side="left", fill="x", expand=True)
         self.lang = combo(r, ["en", "de"], 4)
         self.lang.pack(side="left", padx=7)
-        button(r, t("Identify", "Erkennen"), self.find, True).pack(side="right")
+        button(r, t("Identify", "Erkennen"), self.find, True, symbol="search").pack(
+            side="right"
+        )
         r = row()
         button(r, t("Identify image…", "Bild erkennen …"), self.browse).pack(
             side="left"
         )
         self.art_text = caption(
-            r, t("Use printing artwork", "Automatisch aus der Ausgabe"), 9, "#55707b"
+            r, t("Use printing artwork", "Automatisch aus der Ausgabe"), 9, skin.TEXT
         )
+        self.art_text.configure(width=1)
         self.art_text.pack(side="left", padx=9, fill="x", expand=True)
+        skin.tooltip(self.art_text, lambda: self.art_text.cget("text"))
         button(r, t("Remove", "Entfernen"), self.clear_art).pack(side="right")
         button(r, t("Use as art…", "Als Motiv …"), lambda: self.browse(True)).pack(
             side="right", padx=4
         )
         r = row()
-        caption(r, t("Or enter a set", "Alternativ   Set")).pack(side="left")
+        caption(r, "Set").pack(side="left")
         self.code = field(r, 6)
-        self.code.pack(side="left", padx=6, ipady=4)
+        self.code.pack(side="left", padx=6)
         caption(r, t("No.", "Nr.")).pack(side="left")
         self.number = field(r, 8)
-        self.number.pack(side="left", padx=6, ipady=4)
+        self.number.pack(side="left", padx=6)
         button(r, t("Load printing", "Druck laden"), self.exact).pack(side="left")
-        button(r, t("Edit text…", "Kartentext …"), self.edit).pack(side="right")
+        button(r, t("Edit text…", "Kartentext …"), self.edit, symbol="type").pack(
+            side="right"
+        )
         self.code.bind("<Return>", lambda _: self.exact())
         self.number.bind("<Return>", lambda _: self.exact())
-        caption(
-            row(),
-            t("02     Printing and frame", "02     Druck und Rahmen"),
-            11,
-            "#126f66",
-            True,
-        ).pack(side="left")
+        section(t("Printing and frame", "Druck und Rahmen"), "layout")
         r = row()
         self.options = combo(r, [], 34)
         self.options.pack(side="left", fill="x", expand=True)
@@ -219,9 +211,10 @@ class Studio:
                 "Name eingeben oder eine Illustration auswählen.",
             ),
             9,
-            "#466675",
+            skin.TEXT,
         )
         self.reason.pack(fill="x")
+        skin.tooltip(self.reason, lambda: self.reason.cget("text"))
         r = row()
         self.mode = combo(
             r,
@@ -239,44 +232,24 @@ class Studio:
         button(r, t("Templates…", "Vorlagenordner …"), self.pick_templates).pack(
             side="left", padx=7
         )
-        self.chosen = caption(r, "", 9, "#466675")
+        self.chosen = caption(r, "", 9, skin.TEXT)
         self.chosen.pack(side="left", fill="x", expand=True)
-        r = row()
-        caption(r, t("03     Output", "03     Ausgabe"), 11, "#126f66", True).pack(
-            side="left"
-        )
-        self.measure = caption(r, "", 10, "#126f66", True)
-        self.measure.pack(side="right")
+        r = section(t("Output", "Ausgabe"), "export")
+        self.measure = caption(r, "", 10, skin.TEAL, True)
+        self.measure.pack(side="right", padx=(4, 0))
         for title, variable in [
             (t("Sharpen", "Schärfen"), self.sharpen),
             (t("Art search", "Bildsuche"), self.online),
         ]:
-            check = tk.Checkbutton(
+            check = skin.switch(
                 r,
                 text=title,
                 variable=variable,
-                bg=r["bg"],
-                fg="#263948",
-                font=("Segoe UI", 9),
             )
             check.pack(side="right", padx=3)
             self.widgets.append((check, "normal"))
         self.bleed = tk.BooleanVar(value=False)
-        self.dpi = tk.Scale(
-            left,
-            from_=300,
-            to=2400,
-            resolution=50,
-            orient="horizontal",
-            showvalue=False,
-            bg=left["bg"],
-            fg="#126f66",
-            troughcolor="#c5d5d6",
-            highlightthickness=0,
-            sliderlength=18,
-            bd=0,
-            command=lambda _: self.update_dpi(),
-        )
+        self.dpi = skin.Slider(left, 300, 2400, 50, lambda _: self.update_dpi())
         self.dpi.set(2400)
         self.dpi.pack(fill="x", pady=3)
         self.widgets.append((self.dpi, "normal"))
@@ -285,24 +258,18 @@ class Studio:
         self.up = combo(r, list(map(tr, UPSCALE_MODES.values())), 18)
         self.up.pack(side="left")
         self.layered = tk.BooleanVar(value=True)
-        project = tk.Checkbutton(
+        project = skin.switch(
             r,
             text=t(".pcraft file", ".pcraft-Projekt"),
             variable=self.layered,
-            bg=r["bg"],
-            fg="#263948",
-            activebackground=r["bg"],
         )
         project.pack(side="left", padx=7)
         self.widgets.append((project, "normal"))
-        bleed = tk.Checkbutton(
+        bleed = skin.switch(
             r,
             text=t("Bleed", "Mit Beschnitt"),
             variable=self.bleed,
             command=self.update_dpi,
-            bg=r["bg"],
-            fg="#263948",
-            activebackground=r["bg"],
         )
         bleed.pack(side="left")
         self.widgets.append((bleed, "normal"))
@@ -310,41 +277,76 @@ class Studio:
         button(r, t("Output folder…", "Zielordner …"), self.browse_output).pack(
             side="left"
         )
-        self.destination = caption(r, self.folder.name, 9, "#466675")
-        self.destination.pack(side="left", padx=8)
-        button(r, t("Export", "Exportieren"), self.export, True).pack(side="right")
+        self.destination = caption(r, self.folder.name, 9, skin.TEXT)
+        self.destination.configure(width=1)
+        self.destination.pack(side="left", expand=True, fill="x", padx=8)
+        skin.tooltip(self.destination, lambda: str(self.folder))
+        button(
+            r, t("Export", "Exportieren"), self.export, role="Export", symbol="export"
+        ).pack(side="right")
         self.bar = ttk.Progressbar(left, mode="indeterminate", length=200)
         self.bar.pack(fill="x", pady=(7, 4))
         self.status = caption(
-            left, t("Ready", "Bereit"), 9, "#415c65", wraplength=485, justify="left"
+            left, t("Ready", "Bereit"), 9, skin.TEXT, wraplength=485, justify="left"
         )
         self.status.pack(fill="x")
+        preview = tk.Frame(right, bg=right["bg"])
+        preview.pack(fill="x")
+        tk.Label(
+            preview, image=skin.icon(preview, "eye", skin.TEAL, 18), bg=right["bg"]
+        ).pack(side="left", padx=(0, 7))
         self.title = caption(
-            right, t("PRINT PREVIEW", "DRUCKVORSCHAU"), 10, "#85d5c1", True
+            preview, t("PRINT PREVIEW", "DRUCKVORSCHAU"), 10, skin.MINT, True
         )
-        self.title.pack(fill="x")
+        self.title.pack(side="left", fill="x", expand=True)
         self.image = tk.Label(
             right,
             text=t("Your preview", "Deine Kartenvorschau"),
             bg=right["bg"],
-            fg="#a6b8bf",
+            fg=skin.TEXT,
         )
-        self.image.pack(expand=True, fill="both", pady=9)
-        self.description = caption(
-            right, "", 10, "#f0f3f5", True, wraplength=290, justify="left"
-        )
-        self.description.pack(fill="x")
-        self.notice = caption(right, "", 9, "#b5c5ce", wraplength=288, justify="left")
-        self.notice.pack(fill="x", pady=8)
         r = tk.Frame(right, bg=right["bg"])
-        r.pack(fill="x")
+        r.pack(fill="x", side="bottom")
         button(r, t("Folder", "Ordner"), self.open_folder).pack(side="left")
-        button(r, t("Open PDF", "PDF öffnen"), self.open_pdf, True).pack(
-            side="left", padx=4
+        self.pdf_action = button(
+            r, t("Open PDF", "PDF öffnen"), self.open_pdf, role="Highlight"
         )
-        button(r, t("Project", "Projekt"), self.open_project).pack(side="right")
+        self.pdf_action.pack(side="left", padx=5)
+        self.project_action = button(r, t("Project", "Projekt"), self.open_project)
+        self.project_action.pack(side="right")
+        self.output_actions()
+        self.notice = caption(right, "", 9, skin.TEXT, wraplength=275, justify="left")
+        self.notice.pack(side="bottom", fill="x", pady=8)
+        self.description = caption(
+            right, "", 12, skin.INK, True, wraplength=275, justify="left"
+        )
+        self.description.pack(side="bottom", fill="x")
+        self.image.pack(expand=True, fill="both", pady=9)
+        self.preview_source = None
+        self.image.bind("<Configure>", self.preview_size)
+
+        def responsive(event):
+            if event.widget is not root or event.width < 50:
+                return
+            side = max(304, min(400, int(event.width * 0.32)))
+            right.configure(width=side)
+            self.notice.configure(wraplength=side - 36)
+            self.description.configure(wraplength=side - 36)
+            spacing = max(0, min(21, (event.height - 660) // 6))
+            for bar in self._sections:
+                bar.pack_configure(pady=(spacing + 4, 4))
+
+        root.bind("<Configure>", responsive, add="+")
         self.name.focus_set()
         self.demo()
+
+    def output_actions(self):
+        for action, suffix in (
+            (self.pdf_action, ".pdf"),
+            (self.project_action, ".pcraft"),
+        ):
+            ready = any(p.suffix.lower() == suffix and p.is_file() for p in self.files)
+            action.configure(state="normal" if ready else "disabled")
 
     def batch(self):
         from proxycraft.batch_ui import BatchWindow
@@ -371,7 +373,8 @@ class Studio:
             self.workspace = BatchWindow(self)
 
     def demo(self):
-        card = json.loads((ROOT / "assets/demo.json").read_text("utf8"))
+        card = json.loads((APP_DIR / "assets/demo.json").read_text("utf8"))
+        self.demo_card = dict(card)
         self.populate(
             (
                 [card],
@@ -421,6 +424,7 @@ class Studio:
             self.pending = False
             for widget, state in self.widgets:
                 widget.configure(state=state)
+            self.output_actions()
             try:
                 self.status.configure(text=t("Ready", "Bereit"))
                 callback(task.result())
@@ -433,7 +437,7 @@ class Studio:
     def update_dpi(self):
         d = self.dpi.get()
         width, height = dimensions(d, self.bleed.get())
-        self.measure.configure(text=f"{d} dpi    ·    {width} × {height} px")
+        self.measure.configure(text=f"{d} ppi  ·  {width} × {height} px")
 
     def browse(self, as_art=False):
         f = filedialog.askopenfilename(
@@ -623,19 +627,32 @@ class Studio:
                 )
             )
         )
+        self.preview_source = None
         self.image.configure(
             image="", text=t("Loading preview…", "Vorschau wird geladen …")
         )
         url = c.get("image_uris", {}).get("normal")
+        demo = (
+            c == getattr(self, "demo_card", None)
+            and not self.art
+            and self.mode.current() == 0
+        )
+        if demo:
+            self.title.configure(text=t("SAMPLE PRINT", "BEISPIELDRUCK"))
+            self.notice.configure(
+                text=t(
+                    "Sample in a standard frame. Export uses your local rendering setup.",
+                    "Beispiel mit Standardrahmen. Der Export verwendet deine lokalen Vorlagen.",
+                )
+            )
+        fallback = self.art or APP_DIR / (
+            "assets/cloud-preview.png" if demo else "assets/cloud-navigator.png"
+        )
 
         def read():
-            source = (
-                io.BytesIO(fetch(url, "jpg", 30 * 86400))
-                if url
-                else self.art or ROOT / "assets/demo.jpg"
-            )
+            source = io.BytesIO(fetch(url, "jpg", 30 * 86400)) if url else fallback
             with Image.open(source) as im:
-                im.thumbnail((292, 408))
+                im.thumbnail((440, 615))
                 return im.copy()
 
         task = self.pool.submit(read)
@@ -656,7 +673,17 @@ class Studio:
         self.root.after(90, poll)
 
     def show(self, im):
-        self.photo = ImageTk.PhotoImage(im)
+        self.preview_source = im.copy()
+        self.preview_size()
+
+    def preview_size(self, event=None):
+        if self.preview_source is None:
+            return
+        im = self.preview_source.copy()
+        width, height = self.image.winfo_width(), self.image.winfo_height()
+        if width > 10 and height > 10:
+            im.thumbnail((width - 6, height - 6), Image.Resampling.LANCZOS)
+        self.photo = ImageTk.PhotoImage(im, master=self.root)
         self.image.configure(image=self.photo, text="")
 
     def edit(self):
@@ -670,6 +697,7 @@ class Studio:
                         "The .pcraft export aligns type to the printing. Edit recognized lines in PhotoCraft afterward.",
                         "Beim Export mit .pcraft wird die Schrift am Druckbild ausgerichtet. Erkannte Zeilen kannst du danach in PhotoCraft bearbeiten.",
                     ),
+                    parent=self.root,
                 )
                 return
             messagebox.showinfo(
@@ -678,6 +706,7 @@ class Studio:
                     "The original image contains raster text.",
                     "Im Originalbild ist die Schrift gerastert.",
                 ),
+                parent=self.root,
             )
             return
         dialog = tk.Toplevel(self.root)
@@ -732,7 +761,9 @@ class Studio:
             except Exception as e:
                 messagebox.showerror(t("Input", "Eingabe"), tr(str(e)), parent=dialog)
 
-        ttk.Button(dialog, text=t("Apply", "Übernehmen"), command=save).pack(pady=8)
+        skin.command(dialog, t("Apply", "Übernehmen"), save, role="Primary").pack(
+            pady=8
+        )
         dialog.transient(self.root)
         dialog.grab_set()
 
@@ -758,12 +789,11 @@ class Studio:
             )
 
     def open_project(self):
-        if len(self.files) > 1 and self.files[1].suffix == ".pcraft":
+        project = next((p for p in self.files if p.suffix.lower() == ".pcraft"), None)
+        if project and project.is_file():
             from proxycraft.engine import CLI
 
-            subprocess.Popen(
-                [str(Path(CLI).with_name("photocraft.exe")), str(self.files[1])]
-            )
+            subprocess.Popen([str(Path(CLI).with_name("photocraft.exe")), str(project)])
         else:
             self.status.configure(
                 text=t(
@@ -784,7 +814,7 @@ class Studio:
             output = output_file(self.folder, c, dpi)
             art = self.art if self.side.current() == self.art_side else None
             if not c.get("image_uris") and not art and c["name"] == "Cloud Navigator":
-                art = ROOT / "assets/demo.jpg"
+                art = APP_DIR / "assets/cloud-navigator.png"
             if art:
                 with Image.open(art) as im:
                     ratio = im.width / im.height
@@ -797,6 +827,7 @@ class Studio:
                             "The image has card proportions. Use it for identification and keep the selected printing’s illustration?",
                             "Das Bild hat Kartenformat. Nur zur Erkennung verwenden und das Artwork der Ausgabe einsetzen?",
                         ),
+                        parent=self.root,
                     )
                 ):
                     art = None
@@ -808,6 +839,7 @@ class Studio:
                             "The artwork reaches the edge and cannot be replaced separately. Continue with the selected printing’s artwork?",
                             "Das Motiv reicht bis zum Kartenrand. Die Illustration lässt sich hier nicht getrennt ersetzen. Mit dem Motiv der gewählten Edition fortfahren?",
                         ),
+                        parent=self.root,
                     ):
                         return
                     art = None
@@ -847,12 +879,13 @@ class Studio:
                 produce, self.done, t("Preparing export…", "Export wird vorbereitet …")
             )
         except Exception as e:
-            messagebox.showerror("Export", tr(str(e)))
+            messagebox.showerror("Export", tr(str(e)), parent=self.root)
 
     def done(self, result):
         paths, messages = result
         self.generation += 1
         self.files = paths
+        self.output_actions()
         self.status.configure(
             text=t("Saved   ·   ", "Gespeichert   ·   ") + paths[0].name
         )
@@ -862,7 +895,7 @@ class Studio:
                 text=f"{im.width} × {im.height} px   ·   {round(im.info['dpi'][0])} ppi"
                 + ("\n" + messages[-1].rstrip(" …") if messages else "")
             )
-            im.thumbnail((292, 408))
+            im.thumbnail((440, 615))
             self.show(im)
 
 
@@ -873,6 +906,7 @@ def desktop():
         from tkinterdnd2 import TkinterDnD
     except ImportError:
         TkinterDnD = None
+    skin.load_fonts()
     root = tk.Tk()
     if TkinterDnD:
         try:
@@ -938,8 +972,8 @@ def gui(
             elif not source and ui.tools.recovery.exists():
                 ui.status.configure(
                     text=t(
-                        "Project → Recover last session",
-                        "Projekt → Letzte Sitzung wiederherstellen",
+                        "Project › Recover last session",
+                        "Projekt › Letzte Sitzung wiederherstellen",
                     )
                 )
             from proxycraft.update_ui import automatic
@@ -961,6 +995,12 @@ def gui(
             # to that widget when the interpreter is torn down.
             root.tk.call("after", "cancel", timer)
         root.destroy()
+        # Release the previous Tcl interpreter before launching worker threads
+        # for the new language.
+        import gc
+
+        del ui, app, root
+        gc.collect()
 
 
 def main():
@@ -1041,7 +1081,7 @@ def main():
             t("Choose one .proxycraft project.", "Eine .proxycraft-Datei angeben.")
         )
     if args.deck:
-        from proxycraft.decks import read_file, deck_endpoint
+        from proxycraft.decks import deck_endpoint, read_file
 
         if any(
             (args.template, args.selection, args.card, args.name, args.art, args.out)

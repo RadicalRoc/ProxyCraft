@@ -1,16 +1,16 @@
 """Manual size, duplex registration and output colour profiles."""
 
-from pathlib import Path
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, ttk
 
+from proxycraft import theme as skin
 from proxycraft.calibration import patches, write_target
 from proxycraft.dialogs import (
-    INK,
     MINT,
     PAPER,
-    TEXT,
     TEAL,
+    TEXT,
     action,
     dialog,
     error,
@@ -22,8 +22,8 @@ from proxycraft.media import (
     BOUNDS,
     Calibration,
     profiles,
-    save_profile,
     read_json,
+    save_profile,
     write_json,
 )
 from proxycraft.quality import printer_transform
@@ -76,13 +76,13 @@ class Calibrator:
             k: tk.StringVar(value=str(getattr(workspace.calibration, k)))
             for k in BOUNDS
         }
-        bar = section(w, bg=INK, pad=15)
+        bar = section(w, bg=skin.NAVY, pad=10)
         label(
             bar,
             t("Printer calibration", "Druckerkalibrierung"),
             15,
             bold=True,
-            color="white",
+            color=skin.INK,
         ).pack(side="left")
         label(
             bar,
@@ -102,17 +102,16 @@ class Calibrator:
         action(
             footer, t("Project only", "Nur im Projekt"), lambda: self.save(False)
         ).pack(side="right", padx=8)
-        row = section(w, pad=10)
+        row = section(w, pad=7)
         label(row, t("Profile", "Profil"), 10, bold=True).pack(side="left")
         self.combo = ttk.Combobox(
             row, textvariable=self.name, values=tuple(self.names), width=24
         )
         self.combo.pack(side="left", padx=10)
         self.combo.bind("<<ComboboxSelected>>", self.choose)
-        tk.Checkbutton(
+        skin.switch(
             row,
-            text=t("Set as default when saving", "Beim Speichern als Standard setzen"),
-            bg="white",
+            text=t("Save as default", "Als Standard speichern"),
             variable=self.default,
         ).pack(side="left")
         action(row, t("Create test PDF…", "Testbogen als PDF …"), self.export).pack(
@@ -128,10 +127,10 @@ class Calibrator:
             color=TEAL,
             wraplength=790,
         )
-        self.note.pack(anchor="w", padx=14, pady=8)
-        left = tk.Frame(w, bg="white", padx=16, pady=12)
+        self.note.pack(anchor="w", padx=14, pady=5)
+        left = tk.Frame(w, bg=skin.PANEL, padx=13, pady=8)
         left.pack(side="left", fill="both", expand=True, padx=(12, 5), pady=(0, 12))
-        right = tk.Frame(w, bg="white", padx=16, pady=12)
+        right = tk.Frame(w, bg=skin.PANEL, padx=13, pady=8)
         right.pack(side="left", fill="both", expand=True, padx=(5, 12), pady=(0, 12))
 
         def title(panel, txt):
@@ -143,7 +142,7 @@ class Calibrator:
             )
 
         def control(panel, caption, k, step=0.1, unit="%"):
-            line = section(panel, pad=3)
+            line = section(panel, pad=2)
             label(line, caption, 10).pack(side="left")
             label(line, unit, 9, color=TEXT, width=3).pack(side="right")
             lo, hi = BOUNDS[k]
@@ -208,18 +207,15 @@ class Calibrator:
         ]:
             control(right, title, key, 1)
         self.preview = tk.Canvas(
-            right, bg="white", height=56, width=300, highlightthickness=0
+            right, bg=skin.PANEL, height=56, width=300, highlightthickness=0
         )
-        self.preview.pack(fill="x", pady=8)
+        self.preview.pack(fill="x", pady=5)
         self.preview.bind("<Configure>", lambda _: self.paint())
-        self.check = tk.Checkbutton(
+        self.check = skin.switch(
             right,
             text=t("Vinyl correction", "Vinylkorrektur"),
             variable=self.vinyl,
             command=self.paint,
-            fg=INK,
-            bg="white",
-            font=("Segoe UI", 10),
         )
         self.check.pack(anchor="w")
         line = section(right, pad=2)
@@ -229,18 +225,30 @@ class Calibrator:
         action(
             line, t("Clear", "Entfernen"), lambda: self.profile(None), compact=True
         ).pack(side="left", padx=6)
-        self.profile_name = label(right, "", 9, color=TEAL, wraplength=328)
-        self.profile_name.pack(anchor="w", pady=4)
+        self.profile_name = label(right, "", 9, color=TEAL, wraplength=340)
+        self.profile_name.pack(anchor="w", pady=2)
         hint(
             right,
             t(
                 "Use a measured RGB printer profile with this stock. Avoid double colour management.",
-                "Gemessenes RGB-Druckerprofil für dieses Material nutzen. Doppelte Farbkorrektur vermeiden.",
+                "RGB-Profil des Druckmaterials verwenden. Doppelte Farbkorrektur vermeiden.",
             ),
         )
-        for value in self.variables.values():
-            value.trace_add("write", self.paint)
+        self.traces = [
+            (value, value.trace_add("write", self.paint))
+            for value in self.variables.values()
+        ]
+        w.bind("<Destroy>", self.release, add="+")
         self.profile(self.icc)
+
+    def release(self, event):
+        if event.widget is self.win:
+            for value, handle in self.traces:
+                value.trace_remove("write", handle)
+            self.traces.clear()
+            self.variables.clear()
+            self.readings.clear()
+            self.default = self.vinyl = self.name = None
 
     def choose(self, event=None):
         data = self.stock[self.names[self.name.get()]]

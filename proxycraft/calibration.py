@@ -1,8 +1,8 @@
 """Two-sided A4 calibration target in the same coordinate system as the print writer."""
 
+import os
 from io import BytesIO
 from pathlib import Path
-import os
 from tempfile import NamedTemporaryFile
 
 from PIL import Image, ImageCms
@@ -12,7 +12,8 @@ from reportlab.pdfgen.canvas import Canvas
 from proxycraft.i18n import t
 from proxycraft.media import Calibration
 from proxycraft.quality import printer_transform
-from proxycraft.sheets import MM, A4, pixel_block
+from proxycraft.sheets import A4, MM, pixel_block
+from proxycraft.typefaces import test_print_faces
 
 INK = "#142c40"
 TEAL = "#00776f"
@@ -66,14 +67,15 @@ def patches(tuning, vinyl, icc):
 
 def target(tuning=Calibration(), *, medium="Vinyl", vinyl=True, icc=None):
     stream = BytesIO()
-    canvas = Canvas(stream, pagesize=A4, pageCompression=1)
+    heading, body = test_print_faces()
+    canvas = Canvas(stream, pagesize=A4, pageCompression=1, initialFontName=body)
     canvas.setTitle(
         t("ProxyCraft printer calibration", "ProxyCraft Druckerkalibrierung")
     )
     canvas.setAuthor("ProxyCraft")
 
     def text(x, y, value, size=10, bold=False, color=INK, align="left", limit=166):
-        font = "Helvetica-Bold" if bold else "Helvetica"
+        font = heading if bold else body
         value = value.encode("cp1252", "replace").decode("cp1252")
         measure = canvas.stringWidth(value, font, size)
         if measure > limit * MM:

@@ -1,18 +1,18 @@
 """Choose local renderer dependencies. No downloads or changes to installed fonts."""
 
 import json
-from pathlib import Path
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog, ttk
 
 from proxycraft import engine
-from proxycraft.catalog import SETTINGS, CONFIG, RENDER_FONTS, APP_DIR, HOME, font_path
+from proxycraft import theme as skin
+from proxycraft.catalog import APP_DIR, CONFIG, HOME, RENDER_FONTS, SETTINGS, font_path
 from proxycraft.dialogs import (
-    INK,
-    TEAL,
-    TEXT,
     DANGER,
     PAPER,
+    TEAL,
+    TEXT,
     action,
     dialog,
     error,
@@ -91,13 +91,13 @@ class Setup:
             (850, 661),
             (690, 585),
         )
-        head = section(w, bg=INK, pad=14)
+        head = section(w, bg=skin.NAVY, pad=14)
         label(
             head,
             t("Rendering setup", "Neusatz einrichten"),
             14,
             bold=True,
-            color="white",
+            color=skin.INK,
         ).pack(side="left")
         bottom = section(w, bottom=True)
         action(bottom, t("Cancel", "Abbrechen"), w.dismiss).pack(side="left")
@@ -135,7 +135,7 @@ class Setup:
             ),
         ]:
             box = section(w, pad=6)
-            bar = tk.Frame(box, bg="white")
+            bar = tk.Frame(box, bg=skin.PANEL)
             bar.pack(fill="x")
             label(bar, title, 10, bold=True).pack(side="left", padx=5)
             hint = self.hints[key] = label(bar, "", 9, color=TEAL)
@@ -197,7 +197,7 @@ class Setup:
         SETTINGS.clear()
         SETTINGS.update(data)
         engine.CLI = engine.find_cli()
-        from proxycraft import pdf, fullart
+        from proxycraft import fullart, pdf
 
         pdf.font_file.cache_clear()
         fullart.font.cache_clear()

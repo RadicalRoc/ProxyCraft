@@ -1,21 +1,24 @@
 """Project controller for the print sheet. Widgets never pass into background workers."""
 
+import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-import tkinter as tk
-from tkinter import filedialog, messagebox
-from concurrent.futures import ThreadPoolExecutor
+from tkinter import filedialog
 
-from proxycraft.batch import Entry, FORMATS
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
 from proxycraft.assets import UPSCALE_MODES
+from proxycraft.batch import FORMATS, Entry
 from proxycraft.catalog import HOME
 from proxycraft.decks import read_file
-from proxycraft.dialogs import TEAL, action, changes_window, drop_zone, error, label
+from proxycraft.dialogs import changes_window, drop_zone, error
 from proxycraft.i18n import current, t
+from proxycraft.layout import move, placements, two_faces
 from proxycraft.ledger import History, compare, mark, merge_refresh, stamp
-from proxycraft.layout import move, two_faces
-from proxycraft.media import Calibration, PRESETS
-from proxycraft.project import Project, recent, remember, load, save
+from proxycraft.media import PRESETS, Calibration
+from proxycraft.menus import Menu, Menus
+from proxycraft.project import Project, load, recent, remember, save
 from proxycraft.style import unify_basics
 
 PROJECTS = [("ProxyCraft", "*.proxycraft")]
@@ -25,7 +28,7 @@ PICTURES = [
 
 
 class Workspace:
-    def __init__(self, ui, header):
+    def __init__(self, ui):
         self.ui = ui
         self.win = w = ui.win
         self.root = getattr(ui.app, "data_home", HOME)
@@ -59,36 +62,11 @@ class Workspace:
         self.extension = drop_zone(ui.table, self.drop_files)
         drop_zone(ui.canvas, self.drop_files)
 
-        # The native menu stays available even at compact laptop sizes.
-        self.bar = tk.Menu(w, tearoff=False)
-        w.configure(menu=self.bar)
+        self.bar = Menus(w)
         self.menu()
-        self.title = label(header, "", 10, bold=True, color="#b4d7db")
-        self.title.pack(side="left", padx=(10, 0))
-        self.top = top = tk.Frame(w, bg="white", padx=12, pady=5)
-        top.pack(fill="x", after=header)
-        for title, fn in [
-            (t("Open", "Öffnen"), self.open_project),
-            (t("Save", "Speichern"), self.save_project),
-            (t("Update deck", "Deck aktualisieren"), self.refresh_deck),
-            (t("Changes", "Änderungen"), self.diff),
-        ]:
-            b = action(top, title, fn, compact=True)
-            b.pack(side="left", padx=2)
-            ui.controls.append((b, "normal"))
-        for title, fn in [
-            (t("Compare", "Vergleich"), self.proof),
-            (t("Artwork", "Motive"), self.artwork),
-            (t("Type", "Schrift"), self.type_window),
-            (t("Printer", "Drucker"), self.calibrate),
-        ]:
-            b = action(top, title, fn, compact=True)
-            b.pack(side="right", padx=2)
-            ui.controls.append((b, "normal"))
-        self.info = label(top, "", 9, color=TEAL, width=1)
-        self.info.pack(side="left", expand=True, fill="x", padx=10)
+        ui.desk.connect(self)
         self.title_update()
-        self.context = tk.Menu(w, tearoff=False)
+        self.context = Menu()
         for title, cmd in [
             (t("Compare with original", "Mit Original vergleichen"), self.proof),
             (t("Choose printing", "Ausgabe wählen"), lambda: ui.edit(self.focus())),
@@ -144,7 +122,7 @@ class Workspace:
         ui = self.ui
 
         def submenu(name):
-            m = tk.Menu(self.bar, tearoff=False)
+            m = Menu()
             self.bar.add_cascade(label=name, menu=m)
             return m
 
@@ -156,7 +134,7 @@ class Workspace:
         add(
             m, t("Open project…", "Projekt öffnen …"), self.open_project, "Ctrl+Shift+O"
         )
-        self.recents = tk.Menu(m, tearoff=False, postcommand=self.recent_menu)
+        self.recents = Menu(postcommand=self.recent_menu)
         m.add_cascade(label=t("Recent projects", "Zuletzt geöffnet"), menu=self.recents)
         add(
             m,
@@ -336,6 +314,7 @@ class Workspace:
                 else ""
             )
         self.info.configure(text=summary)
+        self.ui.desk.history(self)
 
     def selected(self):
         return sorted(map(int, self.ui.table.selection()))
@@ -554,7 +533,7 @@ class Workspace:
         self.apply(state, clean=not recovery)
         if self.pending:
             self.ui.status.configure(
-                text=t("Print → Resume interrupted job", "Druck → Auftrag fortsetzen")
+                text=t("Print › Resume interrupted job", "Druck › Auftrag fortsetzen")
             )
 
     def forget(self):
@@ -871,11 +850,11 @@ class Workspace:
             return
         if index not in self.ui.table.selection():
             self.ui.table.selection_set(index)
-        try:
-            self.context.tk_popup(event.x_root, event.y_root)
-        finally:
-            self.context.grab_release()
-            self.win.grab_set()
+        self.bar.open(
+            self.context,
+            event.x_root - self.win.winfo_rootx(),
+            event.y_root - self.win.winfo_rooty(),
+        )
 
     def press(self, event):
         ui = self.ui
@@ -898,14 +877,14 @@ class Workspace:
         for slot, (a, b, c, d) in ui.targets.items():
             if a <= event.x < c and b <= event.y < d:
                 ui.canvas.create_rectangle(
-                    a + 3, b + 3, c - 3, d - 3, outline="#16cfb5", width=4, tags="drag"
+                    a + 3, b + 3, c - 3, d - 3, outline=skin.TEAL, width=4, tags="drag"
                 )
         ui.canvas.create_text(
             event.x + 12,
             event.y + 9,
             text=str(i + 1),
-            fill="#f7ad56",
-            font=("Segoe UI", 15, "bold"),
+            fill=skin.GOLD,
+            font=skin.heading(20),
             tags="drag",
         )
 
@@ -949,33 +928,18 @@ class Workspace:
             self.replace_rows([replace(e, slot=None) for e in self.rows()])
 
     def place(self):
-        from tkinter.simpledialog import askinteger
-
         i = self.focus()
         if i is None or not self.can_place():
             return
-        page = askinteger(
-            "ProxyCraft",
-            t("Front sheet number", "Nummer des Vorderseitenbogens"),
-            parent=self.win,
-            minvalue=1,
-            maxvalue=1 + len(self.ui.pages),
+        rows = self.rows()
+        options = self.ui.options()
+        target = messagebox.choose_position(
+            self.win, self.ui.table.set(str(i), "name"), placements(rows, options), i
         )
-        pos = (
-            askinteger(
-                "ProxyCraft",
-                t("Slot 1 – 9", "Platz 1 – 9"),
-                parent=self.win,
-                minvalue=1,
-                maxvalue=9,
-            )
-            if page
-            else None
-        )
-        if pos:
-            self.replace_rows(
-                move(self.rows(), self.ui.options(), i, (page - 1) * 9 + pos - 1), i
-            )
+        if target is not None:
+            changed = move(rows, options, i, target)
+            if changed != rows:
+                self.replace_rows(changed, i)
 
     def set_back(self, all_cards=False, clear=False):
         ids = self.selected()
@@ -992,8 +956,9 @@ class Workspace:
             if not name:
                 return
             path = Path(name)
-            from proxycraft.sheets import geometry, card_pdf
             from PIL import Image, ImageOps
+
+            from proxycraft.sheets import card_pdf, geometry
 
             if path.suffix.lower() == ".pdf":
                 card_pdf(path)

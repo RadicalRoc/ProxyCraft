@@ -3,14 +3,15 @@
 import io
 from functools import lru_cache
 
-from proxycraft.catalog import font_path
-from proxycraft.sheets import DiskImage, MM, Name, encode_image
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.generic import DecodedStreamObject, DictionaryObject, RectangleObject
 from reportlab.lib.rl_accel import escapePDF
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
+
+from proxycraft.catalog import font_path
+from proxycraft.sheets import MM, DiskImage, Name, encode_image
 
 FONTS = {
     "beleren proxy": "BelerenProxy-Bold.ttf",
@@ -153,8 +154,7 @@ def capture(rpc, dest, icon, progress, *, name_mask=None, color_transform=None):
     doc = rpc("doc.inspect")
     w, h = doc["width"], doc["height"]
     data = io.BytesIO()
-    canvas = Canvas(data, pagesize=(w, h), invariant=True)
-    canvas.transform(1, 0, 0, -1, 0, h)
+    canvas = None
 
     def cmd(command, **params):
         return rpc("engine.execute", command=command, params=params)
@@ -178,6 +178,16 @@ def capture(rpc, dest, icon, progress, *, name_mask=None, color_transform=None):
             continue
         if not spans:
             continue
+        if canvas is None:
+            # Start with the actual card face. Otherwise ReportLab declares
+            # an unused Helvetica resource before the first live glyph.
+            canvas = Canvas(
+                data,
+                pagesize=(w, h),
+                invariant=True,
+                initialFontName=spans[0][0].fontName,
+            )
+            canvas.transform(1, 0, 0, -1, 0, h)
         if any(is_symbol(r["style"]) for r in runs):
             # Preserve inline mana at the original advances. Changing alpha
             # only, after reading all carets, keeps the paragraph layout intact.
@@ -216,8 +226,14 @@ def capture(rpc, dest, icon, progress, *, name_mask=None, color_transform=None):
         if clip_name:
             canvas.restoreState()
         texts += 1
-    canvas.showPage()
-    canvas.save()
+    if canvas is not None:
+        canvas.showPage()
+        canvas.save()
+    else:
+        # A purely raster card needs an empty overlay with no type resources.
+        with PdfWriter() as writer:
+            writer.add_blank_page(width=w, height=h)
+            writer.write(data)
     if skipped:
         progress("Im PDF gerastert · " + ", ".join(skipped))
     if texts:

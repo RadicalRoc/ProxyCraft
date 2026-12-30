@@ -1,7 +1,7 @@
 """Three offline single-card PDFs for testing the first sheet at actual size."""
 
-from dataclasses import replace
 import hashlib
+from dataclasses import replace
 from io import BytesIO
 
 from reportlab.lib.colors import HexColor
@@ -13,24 +13,33 @@ from proxycraft.i18n import t
 from proxycraft.media import PRESETS
 from proxycraft.project import Project
 from proxycraft.sheets import MM
+from proxycraft.typefaces import test_print_faces
 
 INK = "#10283b"
 MUTED = "#52677a"
-PAPER = "#f4f8f6"
+PAPER = "#fffcf4"
 WHITE = "#ffffff"
 
 
 def sample_pdf(index, title):
     stream = BytesIO()
+    heading, body = test_print_faces()
     canvas = Canvas(
-        stream, pagesize=(63 * MM, 88 * MM), invariant=True, pageCompression=1
+        stream,
+        pagesize=(63 * MM, 88 * MM),
+        invariant=True,
+        pageCompression=1,
+        initialFontName=body,
     )
     canvas.setTitle(title)
     canvas.setAuthor("ProxyCraft")
-    primary = ("#006963", "#183c61", "#883928")[index]
-    accent = ("#83e2ca", "#86d9f6", "#ffd392")[index]
+    primary = ("#076464", "#112744", "#664213")[index]
+    accent = ("#83f7e9", "#35e7d4", "#ffca62")[index]
 
-    def text(x, y, value, size=8, *, color=INK, font="Helvetica", right=False):
+    def text(x, y, value, size=8, *, color=INK, font=body, right=False):
+        size = min(
+            size, size * (53 * MM) / max(0.01, canvas.stringWidth(value, font, size))
+        )
         canvas.setFont(font, size)
         canvas.setFillColor(HexColor(color))
         draw = canvas.drawRightString if right else canvas.drawString
@@ -43,12 +52,12 @@ def sample_pdf(index, title):
     bar(0, 0, 63, 88, PAPER)
     bar(0, 0, 63, 29, primary)
     bar(5, 6, 2.1, 2.1, accent)
-    text(9, 8, "PROXYCRAFT", 7.5, font="Helvetica-Bold", color=WHITE)
+    text(9, 8, "PROXYCRAFT", 7.5, font=heading, color=WHITE)
     text(58, 8, f"0{index + 1} / 03", 7.5, color=accent, right=True)
-    text(5, 23, title, 23, font="Helvetica-Bold", color=WHITE)
+    text(5, 23, title, 23, font=heading, color=WHITE)
 
     if index == 0:
-        text(6.5, 40, "50 mm", 14, font="Helvetica-Bold")
+        text(6.5, 40, "50 mm", 14, font=heading)
         bar(6.5, 53, 50, 0.2, INK)
         for mm in range(51):
             height = 5 if mm % 10 == 0 else (3 if mm % 5 == 0 else 1.6)
@@ -62,15 +71,15 @@ def sample_pdf(index, title):
             bar(5 + i * 4.5, 54, 4.5, 6, CHIPS[1][i])
         prompt = t("Check the light and dark steps.", "Helle und dunkle Stufen prüfen.")
     else:
-        text(5, 47, "Aa", 37, font="Times-Bold")
-        text(56.5, 46, "Aa", 31, font="Helvetica", right=True, color=primary)
+        text(5, 47, "Aa", 37, font=heading)
+        text(56.5, 46, "Aa", 31, font=body, right=True, color=primary)
         for i, size in enumerate((6, 8, 10)):
             text(
                 5,
                 53 + 4.4 * i,
                 f"{size} pt   Aa Bb 0123456789",
                 size,
-                font="Times-Roman",
+                font=body,
             )
         prompt = t("Compare the three sizes.", "Die drei Schriftgrößen prüfen.")
 
@@ -82,7 +91,7 @@ def sample_pdf(index, title):
         82,
         t("PRINT TEST", "PROBEDRUCK"),
         7.5,
-        font="Helvetica-Bold",
+        font=heading,
         color=primary,
         right=True,
     )

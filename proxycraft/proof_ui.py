@@ -5,14 +5,14 @@ from tkinter import ttk
 
 from PIL import ImageTk
 
+from proxycraft import theme as skin
 from proxycraft.catalog import face, type_label
 from proxycraft.dialogs import (
-    INK,
-    PAPER,
-    TEXT,
-    TEAL,
-    MINT,
     DANGER,
+    MINT,
+    PAPER,
+    TEAL,
+    TEXT,
     action,
     dialog,
     label,
@@ -51,14 +51,12 @@ class View:
             (t("Slider", "Schieberegler"), self.split),
             (t("Highlight", "Markieren"), self.mark),
         ]:
-            tk.Checkbutton(
+            skin.switch(
                 row,
                 text=text,
                 variable=variable,
-                bg="white",
-                font=("Segoe UI", 10),
                 command=self.draw,
-            ).pack(side="left")
+            ).pack(side="left", padx=(0, 8))
         action(row, "+", lambda: self.scale(1.25), compact=True).pack(side="right")
         self.level = label(row, "100 %", 10, bold=True, width=7)
         self.level.pack(side="right", padx=4)
@@ -73,7 +71,7 @@ class View:
         self.metrics = label(status, "", 9, color=TEXT)
         self.metrics.pack(fill="x")
         self.canvas = c = tk.Canvas(
-            parent, bg="#20364a", highlightthickness=0, cursor="fleur"
+            parent, bg=skin.MAT, highlightthickness=0, cursor="fleur"
         )
         c.pack(fill="both", expand=True)
         c.bind("<Configure>", lambda _: self.schedule())
@@ -219,10 +217,15 @@ class View:
             canvas.create_line(pos, y, pos, y + h, fill=MINT, width=2)
             center = y + h // 2
             canvas.create_oval(
-                pos - 14, center - 14, pos + 14, center + 14, outline=INK, fill=MINT
+                pos - 14,
+                center - 14,
+                pos + 14,
+                center + 14,
+                outline=skin.NAVY,
+                fill=MINT,
             )
-            canvas.create_text(
-                pos, center, text="↔", fill=INK, font=("Segoe UI", 12, "bold")
+            canvas.create_image(
+                pos, center, image=skin.icon(canvas, "swap", skin.NAVY, 18)
             )
         for j, title in enumerate([t("ORIGINAL", "VORLAGE"), t("PROOF", "DRUCKBILD")]):
             pos = x + ((0.25 + 0.5 * j) * w if split else j * (w + 18) + w / 2)
@@ -230,8 +233,8 @@ class View:
                 pos,
                 y - 17,
                 text=title,
-                fill=MINT if j else "white",
-                font=("Segoe UI", 9, "bold"),
+                fill=MINT if j else skin.INK,
+                font=skin.heading(14),
             )
 
 
@@ -244,7 +247,7 @@ class Proof:
         self.win = w = dialog(
             workspace.win, t("Print proof", "Druckvergleich"), (1110, 856), (700, 540)
         )
-        bar = section(w, bg=INK)
+        bar = section(w, bg=skin.NAVY)
         action(bar, "‹", lambda: self.step(-1), dark=True).pack(side="left")
         action(bar, "›", lambda: self.step(1), dark=True).pack(
             side="left", padx=(4, 10)
@@ -258,7 +261,7 @@ class Proof:
             dark=True,
             primary=True,
         ).pack(side="right", padx=8)
-        self.caption = label(bar, "", 12, color="white", bold=True)
+        self.caption = label(bar, "", 12, color=skin.INK, bold=True)
         self.caption.pack(side="left", fill="x", expand=True)
         foot = section(w, bottom=True, bg=PAPER, pad=8)
         action(foot, t("Close", "Schließen"), lambda: w.dismiss(), compact=True).pack(
@@ -351,8 +354,8 @@ class TypeEditor:
             (1192, 836),
             (913, 654),
         )
-        bar = section(w, bg=INK)
-        label(bar, _caption(row, side), 13, color="white", bold=True).pack(side="left")
+        bar = section(w, bg=skin.NAVY)
+        label(bar, _caption(row, side), 13, color=skin.INK, bold=True).pack(side="left")
         label(
             bar, t("THIS FACE ONLY", "NUR DIESE SEITE"), 9, color=MINT, bold=True
         ).pack(side="right")
@@ -363,7 +366,7 @@ class TypeEditor:
         action(
             bottom, t("Refresh preview", "Vorschau aktualisieren"), self.preview
         ).pack(side="right", padx=8)
-        area = tk.Frame(w, bg="white", padx=14, pady=8)
+        area = tk.Frame(w, bg=skin.PANEL, padx=14, pady=8)
         area.pack(side="left", fill="y", padx=9, pady=9)
         self.fields = {}
         for key, text, lines, initial in [
@@ -393,8 +396,8 @@ class TypeEditor:
                 highlightthickness=1,
                 padx=4,
                 pady=3,
-                highlightbackground="#ccd8dc",
-                font=("Segoe UI", 10),
+                highlightbackground=skin.EDGE,
+                font=skin.body(16),
             )
             field.insert("1.0", initial or "")
             field.pack(fill="both" if lines > 1 else "x", expand=lines > 1)
@@ -403,7 +406,7 @@ class TypeEditor:
             anchor="w", pady=(10, 1)
         )
         self.tuning = {}
-        grid = tk.Frame(area, bg="white")
+        grid = tk.Frame(area, bg=skin.PANEL)
         grid.pack(fill="x")
         for idx, (key, caption, inc) in enumerate(
             [
@@ -559,10 +562,10 @@ def layout_audit(workspace):
     if not work:
         return workspace.need_selection()
     w = dialog(ui.win, t("Type check", "Schriftprüfung"), (927, 635))
-    header = section(w, bg=INK)
-    label(header, t("Check type", "Schriftprüfung"), 14, bold=True, color="white").pack(
-        side="left"
-    )
+    header = section(w, bg=skin.NAVY)
+    label(
+        header, t("Check type", "Schriftprüfung"), 14, bold=True, color=skin.INK
+    ).pack(side="left")
     count = label(header, "", 10, bold=True, color=MINT)
     count.pack(side="right")
     controls = section(w, bottom=True)
@@ -590,7 +593,7 @@ def layout_audit(workspace):
         wraplength=790,
     )
     status.pack(fill="x", padx=12, pady=8)
-    panel = tk.Frame(w, bg="white")
+    panel = tk.Frame(w, bg=skin.PANEL)
     panel.pack(fill="both", expand=True, padx=12, pady=(0, 10))
     grid = table(
         panel,
@@ -651,7 +654,7 @@ def layout_audit(workspace):
                 report = future.result()
                 warn = not report.clear and report.flags != ("empty",)
                 result = report.summary()
-                lines = f"{len(report.original.rows)} → {len(report.proof.rows)}"
+                lines = f"{len(report.original.rows)} › {len(report.proof.rows)}"
             grid.insert(
                 "",
                 alerts if warn else "end",

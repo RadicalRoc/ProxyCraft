@@ -1,14 +1,15 @@
 """Small tools shared by both languages of the sheet workspace."""
 
+import tkinter as tk
 from dataclasses import replace
 from threading import Event
-import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from proxycraft import __version__, render_cache
+from proxycraft import notices as messagebox
+from proxycraft import theme as skin
 from proxycraft.catalog import face
 from proxycraft.dialogs import (
-    INK,
     MINT,
     PAPER,
     TEAL,
@@ -29,8 +30,8 @@ def token_dialog(workspace):
     if not ui.paths:
         return workspace.need_selection()
     w = dialog(ui.win, t("Related tokens", "Passende Spielsteine"), (960, 590))
-    header = section(w, bg=INK, pad=16)
-    label(header, t("Tokens", "Spielsteine"), 16, bold=True, color="white").pack(
+    header = section(w, bg=skin.NAVY, pad=16)
+    label(header, t("Tokens", "Spielsteine"), 16, bold=True, color=skin.INK).pack(
         side="left"
     )
     count = label(header, "", 10, bold=True, color=MINT)
@@ -78,7 +79,7 @@ def token_dialog(workspace):
         wraplength=725,
     )
     note.pack(fill="x", padx=12, pady=10)
-    panel = tk.Frame(w, bg="white")
+    panel = tk.Frame(w, bg=skin.PANEL)
     panel.pack(fill="both", expand=True, padx=12, pady=(0, 12))
     grid = table(
         panel,
@@ -167,13 +168,13 @@ def token_dialog(workspace):
 def style_dialog(workspace):
     ui = workspace.ui
     w = dialog(ui.win, t("Deck style", "Deckstil"), (660, 400), (570, 370))
-    head = section(w, bg=INK)
+    head = section(w, bg=skin.NAVY)
     label(
         head,
         t("Apply to the deck", "Für das gesamte Deck"),
         15,
         bold=True,
-        color="white",
+        color=skin.INK,
     ).pack(anchor="w")
     body = section(w, bg=PAPER, pad=18)
     custom = tk.BooleanVar(value=workspace.modern.get())
@@ -196,13 +197,10 @@ def style_dialog(workspace):
             ),
         ),
     ]:
-        tk.Checkbutton(
+        skin.switch(
             body,
             variable=var,
             text=title,
-            bg=PAPER,
-            fg=INK,
-            font=("Segoe UI", 11, "bold"),
         ).pack(anchor="w")
         label(body, hint, color=TEXT, wraplength=505).pack(
             anchor="w", padx=24, pady=(0, 13)
@@ -210,8 +208,8 @@ def style_dialog(workspace):
     label(
         body,
         t(
-            "For basic lands, select your favorites and use Design → Use matching basic lands.",
-            "Für einheitliche Standardländer Favoriten markieren und Gestaltung → Standardländer vereinheitlichen wählen.",
+            "For basic lands, select your favorites and use Design › Use matching basic lands.",
+            "Für einheitliche Standardländer Favoriten markieren und Gestaltung › Standardländer vereinheitlichen wählen.",
         ),
         9,
         wraplength=510,
@@ -266,8 +264,11 @@ def about(workspace):
 
 def quick_start(workspace):
     w = dialog(workspace.win, t("Quick start", "Kurzanleitung"), (720, 580), (580, 520))
-    header = section(w, bg=INK, pad=16)
-    label(header, "ProxyCraft", 17, color="white", bold=True).pack(anchor="w")
+    header = section(w, bg=skin.NAVY, pad=16)
+    skin.brand(header)
+    label(
+        header, t("Quick start", "Kurzanleitung"), 12, color=skin.MINT, bold=True
+    ).pack(side="left")
     bar = section(w, bottom=True)
     action(bar, t("Close", "Schließen"), w.dismiss, primary=True).pack(side="right")
     panel = section(w, pad=16)
@@ -282,8 +283,8 @@ def quick_start(workspace):
         (
             t("2    Arrange", "2    Anordnen"),
             t(
-                "Drag cards into empty positions or onto each other. Right-click a card to edit it. Check the original and the actual render with F6.",
-                "Karten auf freie Plätze oder übereinander ziehen. Rechtsklick öffnet das Kartenmenü. Mit F6 Original und Neusatz vergleichen.",
+                "Drag cards to move or swap them. Ctrl and the wheel zoom the sheet. Use F6 to compare a printing and its render.",
+                "Karten ziehen oder tauschen. Strg und Mausrad zoomen den Bogen. Mit F6 Original und Neusatz vergleichen.",
             ),
         ),
         (
